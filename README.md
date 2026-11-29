@@ -103,7 +103,7 @@ For Team and Enterprise workspaces, the connector must first be added under **Or
 
 ### Local installation
 
-The easiest way to install Lacuna Research MCP is to ask your coding agent, such as Google Antigravity, Codex, or Claude Code:
+The easiest way to install Lacuna Research MCP is to ask your coding agent, such as Codex, Claude Code, or Google Antigravity:
 
 > Install and configure the `lacuna-research-mcp` package from PyPI for this client.
 
