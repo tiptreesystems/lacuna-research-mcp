@@ -103,11 +103,39 @@ For Team and Enterprise workspaces, the connector must first be added under **Or
 
 ### Local installation
 
-The easiest way to install Lacuna Research MCP is to ask your coding agent, such as Codex or Claude Code:
+The easiest way to install Lacuna Research MCP is to ask your coding agent, such as Codex, Claude Code, or Google Antigravity:
 
 > Install and configure the `lacuna-research-mcp` package from PyPI for this client.
 
 For manual setup, the instructions below use [`uvx`](https://docs.astral.sh/uv/guides/tools/) to run the latest tagged release from PyPI. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first; Lacuna Research MCP requires Python 3.11 or newer.
+
+### Google Antigravity
+
+Use the Antigravity CLI to add the local server for all your projects:
+
+```bash
+agy mcp add lacuna-research uvx lacuna-research-mcp
+```
+
+For manual setup, the Antigravity App, IDE, and CLI share `~/.gemini/config/mcp_config.json`.
+In the IDE's agent side panel, open **… → MCP Servers → Manage MCP Servers → View raw config** to edit it.
+For workspace-only setup, edit `.agents/mcp_config.json` in your project instead.
+Add `lacuna-research` alongside any existing servers:
+
+```json
+{
+  "mcpServers": {
+    "lacuna-research": {
+      "command": "uvx",
+      "args": ["lacuna-research-mcp"]
+    }
+  }
+}
+```
+
+Run `agy mcp list` to confirm registration. In an interactive CLI session, use `/mcp` to check the connection.
+In the App's **Software Engineering** layout, find `lacuna-research` under **Customizations → Installed → MCP Servers**.
+See the [Antigravity MCP guide](https://antigravity.google/docs/mcp) for details.
 
 ### Codex
 
