@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import math
+import re
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, BeforeValidator, Field
 
 from lacuna_research_mcp.client import api_object, api_payload
 from lacuna_research_mcp.config import (
@@ -243,25 +245,38 @@ _DIRECTION_PAPERS_VIEW_ROUTES: dict[str, str] = {"compact": "compact", "full": "
 
 
 def _normalize_view(view: str, routes: dict[str, str]) -> str:
+    if view == "compact" and "context" in routes and "compact" not in routes:
+        return "context"
     if view in routes:
         return view
     valid_values = ", ".join(routes)
     raise ValueError(f"Invalid view {view!r}. Valid values: {valid_values}")
 
 
-PaperView = Literal[
-    "context",
-    "full",
-    "preview",
-    "blog",
-    "figures",
-    "concepts",
-    "neighbors",
-    "fulltext",
+def _alias_compact_view(value: Any) -> Any:
+    if isinstance(value, str) and value.strip().lower() == "compact":
+        return "context"
+    return value
+
+
+_CompactAsContext = BeforeValidator(_alias_compact_view)
+
+PaperView = Annotated[
+    Literal[
+        "context",
+        "full",
+        "preview",
+        "blog",
+        "figures",
+        "concepts",
+        "neighbors",
+        "fulltext",
+    ],
+    _CompactAsContext,
 ]
-DirectionView = Literal["context", "full"]
-HypothesisView = Literal["context", "full"]
-ContextView = Literal["context", "full"]
+DirectionView = Annotated[Literal["context", "full"], _CompactAsContext]
+HypothesisView = Annotated[Literal["context", "full"], _CompactAsContext]
+ContextView = Annotated[Literal["context", "full"], _CompactAsContext]
 DirectionPapersView = Literal["compact", "full"]
 
 
@@ -269,10 +284,16 @@ def _named(canonical: str, *also: str) -> Any:
     """Accept the other names callers use for an identifier argument.
 
     The published schema lists only the canonical name. Models often guess a
-    shorter one (paper_id, hypothesis_id, author), and nothing is gained by
-    refusing a call whose meaning is clear.
+    shorter one (paper_id, hypothesis_id, author, id_or_url), and nothing is
+    gained by refusing a call whose meaning is clear.
     """
-    return Field(validation_alias=AliasChoices(canonical, *also, "id", "url"))
+    return Field(validation_alias=AliasChoices(canonical, *also, "id_or_url", "id", "url"))
+
+
+SearchTypeParam = Annotated[
+    str,
+    Field(validation_alias=AliasChoices("search_type", "type_filter", "type")),
+]
 
 
 PaperRef = Annotated[
@@ -280,6 +301,7 @@ PaperRef = Annotated[
     _named(
         "artifact_id_or_url",
         "paper_id_or_url",
+        "paper_or_work_id",
         "paper_id",
         "paper_url",
         "paper",
@@ -338,6 +360,7 @@ BenchmarkRef = Annotated[
     str,
     _named(
         "benchmark_id_or_url",
+        "benchmark_id_or_slug",
         "benchmark",
         "benchmark_id",
         "benchmark_slug",
@@ -347,9 +370,63 @@ BenchmarkRef = Annotated[
 ]
 
 
+_VENUE_PREFIX_RE = re.compile(
+    r"^(?:submitted\s+to|accepted\s+(?:to|at)|published\s+(?:in|at))\s+",
+    re.IGNORECASE,
+)
+_VENUE_YEAR_TRACK_RE = re.compile(
+    r"^(?P<venue>.+?)\s+(?P<year>(?:19|20)\d{2})(?:\s+(?:poster|oral|spotlight|findings|main|track|demo|workshop|datasets\s+and\s+benchmarks))?$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_venue_filter(
+    venue: str | None,
+    date_from: str | None,
+    date_to: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Strip common submission prefixes and trailing year/track labels from venue filters.
+
+    The search API matches `venue` against the bare conference acronym or venue key
+    (e.g. "NeurIPS", "ICLR") and filters years via `date_from`/`date_to`. Callers
+    frequently pass strings like "NeurIPS 2026 poster" or "Submitted to ICLR 2026",
+    which otherwise return zero results.
+    """
+    if venue is None:
+        return None, date_from, date_to
+    cleaned = venue.strip()
+    if not cleaned:
+        return None, date_from, date_to
+    cleaned = _VENUE_PREFIX_RE.sub("", cleaned).strip()
+    match = _VENUE_YEAR_TRACK_RE.match(cleaned)
+    if match:
+        cleaned = match.group("venue").strip()
+        year = match.group("year")
+        if date_from is None and date_to is None:
+            date_from = year
+            date_to = year
+    return cleaned or None, date_from, date_to
+
+
+def _normalize_str_list(value: str | list[str] | None) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            try:
+                parsed = json.loads(stripped)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list) and all(isinstance(item, str) for item in parsed):
+                return parsed
+        return [value]
+    return list(value)
+
+
 async def search_lacuna(
     query: str,
-    search_type: str = "all",
+    search_type: SearchTypeParam = "all",
     limit: int = 10,
     offset: int = 0,
     author_id_or_url: AuthorFilterRef = None,
@@ -366,13 +443,21 @@ async def search_lacuna(
     authors, venues, institutions, novel research hypotheses, and research
     resources (code repositories, datasets, models, and demos linked to papers).
 
-    Start here for any question without an ID. Set search_type to what the
-    question is about: paper for literature; benchmark for empirical ML
+    Start here for any question without an ID, EXCEPT:
+    - If you already have an arXiv ID, DOI, or arXiv/DOI/OpenReview URL, call
+      get_paper directly.
+    - For benchmark scores, leaderboards, or SOTA comparisons, call
+      search_benchmarks and get_benchmark_results directly instead of searching
+      papers.
+
+    Set search_type to match the question (do not default to "paper" for
+    non-paper questions): paper for literature; benchmark for empirical ML
     benchmarks and leaderboards; cluster for a research direction ("who works
-    on X", "what is the state of X"); author, institution or venue for a
-    person, a lab or a conference; hypothesis for open research ideas;
-    resource for code, datasets and models. Then pass a result's id or url to
-    the matching detail tool (get_paper, get_benchmark_results, get_direction,
+    on X", "what is the state of X", field maps — then call get_direction);
+    author, institution or venue for a person, a lab or a conference;
+    hypothesis for open research ideas; resource for code, datasets and models.
+    Then pass a result's id or url to the matching detail tool (get_paper,
+    get_benchmark_results, get_direction, get_author_context, get_resource,
     etc.).
 
     A query that is an arXiv ID, a DOI, or an arXiv, DOI or OpenReview URL
@@ -411,6 +496,9 @@ async def search_lacuna(
     sort accepts relevance (default), year_desc, or year_asc. Semantic ranking
     cannot use year sorting; constrain recency with date_from/date_to instead.
     date_from and date_to are inclusive YYYY, YYYY-MM, or YYYY-MM-DD bounds.
+    venue filters by conference acronym or venue key (for example "NeurIPS" or
+    "ICLR"); constrain years with date_from/date_to rather than appending a year
+    or track label.
     author_id_or_url constrains a paper search to one author. Pass an author ID
     or Lacuna author page URL; it requires search_type="paper".
 
@@ -425,8 +513,8 @@ async def search_lacuna(
     normalized_type = _normalize_search_type(search_type)
     if author_id_or_url is not None and normalized_type != "paper":
         raise ValueError("author_id_or_url requires search_type='paper'")
-    resource_kinds = [resource_kind] if isinstance(resource_kind, str) else resource_kind or []
-    providers = [provider] if isinstance(provider, str) else provider or []
+    resource_kinds = _normalize_str_list(resource_kind)
+    providers = _normalize_str_list(provider)
     # Nonempty filters restrict an "all" search to resources; the server validates values.
     resource_only = normalized_type == "resource" or (
         normalized_type == "all" and any(value.strip() for value in [*resource_kinds, *providers])
@@ -444,6 +532,7 @@ async def search_lacuna(
                 "have no publication date or venue, so the server would return no results. "
                 "Filter the linked papers instead."
             )
+    venue, date_from, date_to = _normalize_venue_filter(venue, date_from, date_to)
     normalized_ranking_profile = _normalize_ranking_profile(ranking_profile, validation_type)
     normalized_sort = _normalize_sort(sort)
     if resource_only and normalized_sort != "relevance":
@@ -570,6 +659,20 @@ def _fulltext_unavailable(artifact_id: str, detail: str | None) -> dict[str, Any
         "message": (
             f"{reason} The default view still has Lacuna's summary, and its "
             "identifiers (DOI, arXiv ID) point to the publisher's copy."
+        ),
+    }
+
+
+def _blog_unavailable(artifact_id: str, detail: str | None) -> dict[str, Any]:
+    # A paper without a generated summary yet is an answer, not a failure of the tool.
+    reason = detail or "No blog found for this paper."
+    return {
+        "available": False,
+        "artifact_id": artifact_id,
+        "view": "blog",
+        "message": (
+            f"{reason} Call get_paper with the default view (context) for the "
+            'abstract and metadata, or view="fulltext" to read the paper itself.'
         ),
     }
 
@@ -724,9 +827,13 @@ async def get_paper(
     identifier for the same paper: an arXiv ID (2310.06825), a DOI, or an
     arXiv, DOI or OpenReview URL. Use this when the user names a specific paper
     or after a search. For an outside identifier that is not in Lacuna's ML/AI
-    corpus, the result is `found: false` with a note saying so. The default
-    view is a summary; ask for the full text only when the summary does not
-    answer the question.
+    corpus, the result is `found: false` with a note saying so. Start with the
+    default `context` view (summary, metadata, linked directions, resources, and
+    benchmarks) before requesting `fulltext` — especially for DOI-only papers,
+    where Lacuna usually holds the summary/metadata but not the publisher PDF.
+    When a result includes linked directions, resources, or benchmarks, follow
+    up with get_direction, get_resource, or get_benchmark_results instead of
+    re-searching.
 
     include_resources adds linked resources (code repositories, datasets, models,
     and demos) in context and full views by default. Pass False to omit them;
@@ -746,7 +853,8 @@ async def get_paper(
     - "preview": compact card with unique fields `excerpt`, `excerpt_kind`,
       `bookmarked`. Use for citation-style display.
     - "blog": just the summary_markdown content, without the rest of the
-      context envelope.
+      context envelope. A paper without a generated summary yet returns
+      `available: false`.
     - "figures": just the figures list.
     - "concepts": just the concepts list.
     - "neighbors": just the related-papers list.
@@ -803,11 +911,19 @@ async def get_paper(
         if is_web_url(artifact_id_or_url):
             return _paper_url_not_recognized(artifact_id_or_url.strip())
         raise
+    if any(ch.isspace() for ch in artifact_id):
+        return _paper_not_found(artifact_id)
     try:
         return await _paper_payload(artifact_id, route_template, params=params)
     except LacunaMCPError as exc:
         if normalized_view == "fulltext" and exc.reason == "fulltext_unavailable":
             return _fulltext_unavailable(artifact_id, exc.detail)
+        if (
+            normalized_view == "blog"
+            and exc.status_code == 404
+            and exc.detail == "No blog found for this paper"
+        ):
+            return _blog_unavailable(artifact_id, exc.detail)
         raise
 
 
@@ -1059,6 +1175,8 @@ async def search_benchmarks(
 ) -> dict[str, Any]:
     """Search canonical ML/AI benchmarks and evaluation datasets in Lacuna.
 
+    Prefer this over search_lacuna whenever the user asks for SOTA numbers,
+    leaderboards, evaluation benchmarks, or cross-paper score comparisons.
     Resolves aliases (such as IN-1K, GSM-8K, MS-COCO, SmellNet) and returns
     paper_count, recent_paper_count (2025-2026), observation_count, default_task,
     and modality. Pass a result's `slug` or `url` to get_benchmark_results for
@@ -1091,6 +1209,7 @@ async def search_benchmarks(
 
 async def get_benchmark_results(
     benchmark_id_or_url: BenchmarkRef,
+    query: str = "",
     task: str = "",
     metric: str = "",
     split: str = "",
@@ -1115,10 +1234,11 @@ async def get_benchmark_results(
       and ablations) with each paper's method, score, year/published_date,
       `setting_tags` (backbone, params, FLOPs, FPS), `paper_id` (pass to get_paper),
       and verbatim source quote.
-    - `observations`: paginated observations filtered by task (e.g.
-      "object-detection" vs "instance-segmentation"), metric, split, regime,
-      role (proposed | baseline | ablation | unclear), or provenance (measured |
-      quoted | unclear), sorted by `score` (default, best first) or `year`.
+    - `observations`: paginated observations filtered by query (model/method/paper
+      text), task (e.g. "object-detection" vs "instance-segmentation"), metric,
+      split, regime, role (proposed | baseline | ablation | unclear), or
+      provenance (measured | quoted | unclear), sorted by `score` (default, best
+      first) or `year`.
     """
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
     norm_sort = (sort or "score").strip().lower()
@@ -1140,6 +1260,8 @@ async def get_benchmark_results(
         "limit": limit,
         "offset": offset,
     }
+    if query.strip():
+        params["q"] = query.strip()
     if task.strip():
         params["task"] = task.strip()
     if metric.strip():
@@ -1160,10 +1282,136 @@ async def get_benchmark_results(
     return _filter_embedded_papers(payload)
 
 
+async def get_paper_benchmarks(artifact_id_or_url: PaperRef) -> dict[str, Any]:
+    """Return empirical benchmark results and verbatim evidence quotes extracted
+    from one paper, separated into proposed vs comparator measurements.
+
+    Accepts a Lacuna paper artifact ID (`art_...`), Work ID (`wrk_...`), Lacuna
+    paper/work URL, arXiv ID, DOI, or OpenReview URL.
+    """
+    if external_paper_identifier(artifact_id_or_url) is not None:
+        identifier = artifact_id_or_url.strip()
+        resolved = await _resolve_external_paper(identifier)
+        if resolved is None:
+            return _paper_not_found(identifier)
+        artifact_id_or_url = resolved
+    work_id = extract_work_page_id(artifact_id_or_url)
+    if work_id is not None:
+        payload = await api_payload(f"/api/v1/works/{path_segment(work_id)}/benchmarks")
+        return _filter_embedded_papers(payload)
+    try:
+        artifact_id = extract_paper_id(artifact_id_or_url)
+    except ValueError:
+        if is_web_url(artifact_id_or_url):
+            return _paper_url_not_recognized(artifact_id_or_url.strip())
+        raise
+    if any(ch.isspace() for ch in artifact_id):
+        return _paper_not_found(artifact_id)
+    payload = await api_payload(f"/api/v1/papers/{path_segment(artifact_id)}/benchmarks")
+    return _filter_embedded_papers(payload)
+
+
+def _normalize_schedule_venue_year(venue: str, year: int) -> tuple[str, int]:
+    raw = str(venue or "").strip() or "neurips"
+    venue_key, extracted_year = extract_venue_key_year(raw, None)
+    if extracted_year is None:
+        cleaned, trailing_from, _ = _normalize_venue_filter(venue_key, None, None)
+        if cleaned:
+            venue_key = cleaned
+        if trailing_from and trailing_from.isdigit():
+            extracted_year = int(trailing_from)
+    resolved_year = year if year else (extracted_year or 2026)
+    return venue_key, resolved_year
+
+
+async def search_conference_schedule(
+    venue: str = "neurips",
+    year: int = 2026,
+    query: str = "",
+    hub: str = "",
+    event_type: str = "",
+    day: str = "",
+    include_papers: bool = True,
+    limit: int = 30,
+) -> dict[str, Any]:
+    """Search a conference edition's full schedule on Lacuna (for example
+    NeurIPS 2026 across Sydney, Atlanta, and Paris): invited talks, tutorials,
+    workshops, oral sessions, poster sessions, awards, town halls, socials,
+    affinity events, competitions, rooms, local times, and specific paper
+    poster numbers (e.g. '#S1717') or oral slots.
+    """
+    venue_key, resolved_year = _normalize_schedule_venue_year(venue, int(year))
+    params: dict[str, Any] = {
+        "include_papers": bool(include_papers),
+        "limit": max(1, min(200, int(limit))),
+    }
+    if query.strip():
+        params["q"] = query.strip()
+    if hub.strip():
+        params["hub"] = hub.strip()
+    if day.strip():
+        params["day"] = day.strip()
+    if event_type.strip():
+        params["event_type"] = event_type.strip()
+    try:
+        payload = await api_payload(
+            f"/api/v1/venues/{path_segment(venue_key)}/{resolved_year}/schedule",
+            params=params,
+        )
+    except LacunaMCPError as exc:
+        if exc.status_code == 404:
+            return {
+                "found": False,
+                "venue": venue_key,
+                "year": resolved_year,
+                "message": f"No conference schedule available for {venue_key} {resolved_year}.",
+            }
+        raise
+    return _filter_embedded_papers(payload)
+
+
+async def get_conference_program(
+    venue: str = "neurips",
+    year: int = 2026,
+    hub: str = "",
+    day: str = "",
+    include_breaks: bool = False,
+) -> dict[str, Any]:
+    """Return the chronological conference program grouped by hub and day
+    (invited talks, tutorials, workshops, oral & poster sessions, awards, town
+    halls, socials, affinity events, competitions) with exact local times,
+    rooms, and speakers.
+    """
+    venue_key, resolved_year = _normalize_schedule_venue_year(venue, int(year))
+    params: dict[str, Any] = {"include_breaks": bool(include_breaks)}
+    if hub.strip():
+        params["hub"] = hub.strip()
+    if day.strip():
+        params["day"] = day.strip()
+    try:
+        payload = await api_payload(
+            f"/api/v1/venues/{path_segment(venue_key)}/{resolved_year}/program",
+            params=params,
+        )
+    except LacunaMCPError as exc:
+        if exc.status_code == 404:
+            return {
+                "found": False,
+                "venue": venue_key,
+                "year": resolved_year,
+                "message": f"No conference program available for {venue_key} {resolved_year}.",
+            }
+        raise
+    return _filter_embedded_papers(payload)
+
+
 TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
     search_lacuna,
     search_benchmarks,
     get_benchmark_results,
+    get_paper_benchmarks,
+    search_conference_schedule,
+    get_conference_program,
     get_hypothesis,
     get_direction,
     get_direction_papers,
@@ -1183,6 +1431,9 @@ TOOL_TITLES: dict[str, str] = {
     "search_lacuna": "Search Lacuna",
     "search_benchmarks": "Search Benchmarks",
     "get_benchmark_results": "Get Benchmark Results",
+    "get_paper_benchmarks": "Get Paper Benchmarks",
+    "search_conference_schedule": "Search Conference Schedule",
+    "get_conference_program": "Get Conference Program",
     "get_hypothesis": "Get Research Proposal",
     "get_direction": "Get Research Direction",
     "get_direction_papers": "List Direction Papers",
