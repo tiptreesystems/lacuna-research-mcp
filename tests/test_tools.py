@@ -728,8 +728,293 @@ async def test_benchmark_tools_and_search_type(monkeypatch: pytest.MonkeyPatch) 
     assert res_det["benchmark"]["slug"] == "smellnet"
     assert calls[1] == (
         "/api/v1/benchmarks/smellnet",
-        {"task": "instance-segmentation", "split": "test", "role": "proposed", "sort": "score", "limit": 20, "offset": 0},
+        {
+            "task": "instance-segmentation",
+            "split": "test",
+            "role": "proposed",
+            "sort": "score",
+            "limit": 20,
+            "offset": 0,
+        },
     )
 
     with pytest.raises(ValueError, match="Invalid sort"):
         await tools.get_benchmark_results("smellnet", sort="alphabetical")
+
+
+async def test_paper_blog_unavailable_returns_soft_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lacuna_research_mcp.errors import LacunaMCPError
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        assert path == "/api/v1/papers/art_noblog/blog"
+        raise LacunaMCPError(
+            "404",
+            status_code=404,
+            detail="No blog found for this paper",
+        )
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    result = await tools.get_paper("art_noblog", view="blog")
+
+    assert result["available"] is False
+    assert result["artifact_id"] == "art_noblog"
+    assert result["view"] == "blog"
+    assert "No blog found for this paper" in result["message"]
+
+
+async def test_paper_blog_missing_paper_404_still_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lacuna_research_mcp.errors import LacunaMCPError
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        raise LacunaMCPError("404", status_code=404, detail="Paper not found")
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    with pytest.raises(LacunaMCPError, match="404"):
+        await tools.get_paper("art_missing", view="blog")
+
+
+async def test_paper_title_string_returns_not_found_soft_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        raise AssertionError("api_payload should not be called for a title string")
+
+    monkeypatch.setattr(tools, "api_payload", fail_api_payload)
+
+    result = await tools.get_paper("LoLCATs: On Low-Rank Linearizing of Large Language Models")
+
+    assert result["found"] is False
+    assert "search_lacuna" in result["message"]
+
+
+@pytest.mark.parametrize(
+    ("raw_venue", "date_from", "date_to", "expected_venue", "expected_from", "expected_to"),
+    [
+        ("NeurIPS 2026 poster", None, None, "NeurIPS", "2026", "2026"),
+        ("NeurIPS 2026 oral", None, None, "NeurIPS", "2026", "2026"),
+        ("NeurIPS 2026", None, None, "NeurIPS", "2026", "2026"),
+        ("Submitted to ICLR 2026", None, None, "ICLR", "2026", "2026"),
+        ("ICLR 2027", "2025-01", None, "ICLR", "2025-01", None),
+        ("NeurIPS", None, None, "NeurIPS", None, None),
+        ("Artif. Intell. Law", "2023", None, "Artif. Intell. Law", "2023", None),
+        ("b44b448f33c2", None, None, "b44b448f33c2", None, None),
+    ],
+)
+async def test_search_normalizes_venue_filter(
+    monkeypatch: pytest.MonkeyPatch,
+    raw_venue: str,
+    date_from: str | None,
+    date_to: str | None,
+    expected_venue: str,
+    expected_from: str | None,
+    expected_to: str | None,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        assert params is not None
+        captured.update(params)
+        return {"results": []}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    await tools.search_lacuna(
+        "diffusion",
+        search_type="paper",
+        venue=raw_venue,
+        date_from=date_from,
+        date_to=date_to,
+    )
+
+    assert captured["venue"] == expected_venue
+    assert captured.get("date_from") == expected_from
+    assert captured.get("date_to") == expected_to
+
+
+async def test_search_parses_json_encoded_resource_kind_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        assert params is not None
+        captured.update(params)
+        return {"results": []}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    await tools.search_lacuna(
+        "photoplethysmography",
+        search_type="resource",
+        resource_kind='["dataset", "model"]',
+    )
+
+    assert captured["kind"] == ["dataset", "model"]
+
+
+async def test_mcp_accepts_guessed_aliases_and_compact_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcp import Client
+
+    from lacuna_research_mcp import server
+
+    seen: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        seen.append((path, params))
+        return {"results": []}
+
+    async def fake_api_object(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        seen.append((path, params))
+        return {"summary_markdown": "ok"}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+    monkeypatch.setattr(tools, "api_object", fake_api_object)
+
+    app = server.create_mcp()
+    listed = {t.name: t for t in await app.list_tools()}
+    assert "search_type" in listed["search_lacuna"].input_schema["properties"]
+    assert "type_filter" not in listed["search_lacuna"].input_schema["properties"]
+    assert "artifact_id_or_url" in listed["get_paper"].input_schema["properties"]
+    assert "id_or_url" not in listed["get_paper"].input_schema["properties"]
+
+    async with Client(app) as mcp_client:
+        res_paper = await mcp_client.call_tool("get_paper", {"id_or_url": "art_alias123"})
+        res_hyp = await mcp_client.call_tool(
+            "get_hypothesis", {"hypothesis_id_or_url": "56aac27696aa3a26", "view": "compact"}
+        )
+        res_search = await mcp_client.call_tool(
+            "search_lacuna", {"query": "SoftSMPL", "type_filter": "paper"}
+        )
+
+    assert not res_paper.is_error
+    assert not res_hyp.is_error
+    assert not res_search.is_error
+    assert seen == [
+        ("/api/v1/context/paper/art_alias123", {"view": "compact", "include_resources": True}),
+        ("/api/v1/context/hypothesis/56aac27696aa3a26", {"view": "compact"}),
+        (
+            "/api/v1/search",
+            {
+                "q": "SoftSMPL",
+                "type": "paper",
+                "limit": 10,
+                "offset": 0,
+                "sort": "relevance",
+                "ranking_profile": "default",
+            },
+        ),
+    ]
+
+
+async def test_paper_benchmarks_and_benchmark_aliases_and_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcp import Client
+
+    from lacuna_research_mcp import server
+
+    seen: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        seen.append((path, params))
+        if path == "/api/v1/search":
+            return {"results": [{"id": "art_resolved", "matched_identifier": "arxiv"}]}
+        return {"ok": True}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    async with Client(server.create_mcp()) as mcp_client:
+        res_bmk = await mcp_client.call_tool(
+            "get_benchmark_results",
+            {"benchmark_id_or_slug": "uea", "query": "MiniRocket", "limit": 10},
+        )
+        res_pb_art = await mcp_client.call_tool(
+            "get_paper_benchmarks", {"paper_or_work_id": "art_abc123"}
+        )
+        res_pb_wrk = await mcp_client.call_tool(
+            "get_paper_benchmarks", {"artifact_id_or_url": "wrk_xyz789"}
+        )
+        res_pb_arxiv = await mcp_client.call_tool(
+            "get_paper_benchmarks", {"artifact_id_or_url": "2611.01234"}
+        )
+
+    assert not res_bmk.is_error
+    assert not res_pb_art.is_error
+    assert not res_pb_wrk.is_error
+    assert not res_pb_arxiv.is_error
+    assert seen == [
+        (
+            "/api/v1/benchmarks/uea",
+            {"sort": "score", "limit": 10, "offset": 0, "q": "MiniRocket"},
+        ),
+        ("/api/v1/papers/art_abc123/benchmarks", None),
+        ("/api/v1/works/wrk_xyz789/benchmarks", None),
+        ("/api/v1/search", {"q": "2611.01234", "type": "paper", "limit": 1}),
+        ("/api/v1/papers/art_resolved/benchmarks", None),
+    ]
+
+
+async def test_conference_schedule_and_program_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lacuna_research_mcp.errors import LacunaMCPError
+
+    seen: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        seen.append((path, params))
+        if "/1999/" in path:
+            raise LacunaMCPError("404", status_code=404, detail="No schedule found")
+        return {"events": []}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    await tools.search_conference_schedule(
+        venue="NeurIPS 2026", year=2026, query="diffusion", hub="Sydney", event_type="tutorial"
+    )
+    await tools.get_conference_program(venue="neurips", year=2026, hub="Atlanta", day="2026-12-08")
+    miss_sched = await tools.search_conference_schedule(venue="neurips", year=1999)
+    miss_prog = await tools.get_conference_program(venue="neurips", year=1999)
+
+    assert miss_sched["found"] is False
+    assert miss_prog["found"] is False
+    assert seen[:2] == [
+        (
+            "/api/v1/venues/NeurIPS/2026/schedule",
+            {
+                "include_papers": True,
+                "limit": 30,
+                "q": "diffusion",
+                "hub": "Sydney",
+                "event_type": "tutorial",
+            },
+        ),
+        (
+            "/api/v1/venues/neurips/2026/program",
+            {"include_breaks": False, "hub": "Atlanta", "day": "2026-12-08"},
+        ),
+    ]
