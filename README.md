@@ -111,7 +111,7 @@ For manual setup, the instructions below use [`uvx`](https://docs.astral.sh/uv/g
 
 ### Google Antigravity
 
-Use the Antigravity CLI to add the local server for all your projects.
+Use the Antigravity CLI to add the local server for all your projects:
 
 ```bash
 agy mcp add lacuna-research uvx lacuna-research-mcp
@@ -120,7 +120,7 @@ agy mcp add lacuna-research uvx lacuna-research-mcp
 For manual setup, the Antigravity App, IDE, and CLI share `~/.gemini/config/mcp_config.json`.
 In the IDE's agent side panel, open **… → MCP Servers → Manage MCP Servers → View raw config** to edit it.
 For workspace-only setup, edit `.agents/mcp_config.json` in your project instead.
-Add `lacuna-research` alongside any existing servers.
+Add `lacuna-research` alongside any existing servers:
 
 ```json
 {
