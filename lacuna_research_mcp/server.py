@@ -47,7 +47,12 @@ SERVER_INSTRUCTIONS = (
     "get_paper on the few results that matter."
     "\n- Empirical benchmarks, leaderboards or SOTA numbers: search_benchmarks "
     '(or search_lacuna(search_type="benchmark")), then get_benchmark_results '
-    "for protocol-matched cohorts and all papers reporting scores on it."
+    "for protocol-matched cohorts and all papers reporting scores on it. Use "
+    "get_paper_benchmarks for all benchmark scores reported by one paper."
+    "\n- Conference schedules & programs (e.g. NeurIPS 2026 across Sydney, "
+    "Atlanta, and Paris): search_conference_schedule for talks, tutorials, "
+    "workshops, rooms, local times, and paper poster/oral slots; "
+    "get_conference_program for the chronological schedule by hub and day."
     '\n- Who works on a topic: search_lacuna(search_type="cluster") to find the '
     "research direction, then get_direction for its leading authors. Use "
     "get_author_context for one person and get_author_neighbors for similar "
