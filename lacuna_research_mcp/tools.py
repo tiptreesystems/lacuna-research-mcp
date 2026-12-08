@@ -1331,19 +1331,23 @@ async def search_conference_schedule(
     hub: str = "",
     event_type: str = "",
     day: str = "",
+    session: str = "",
     include_papers: bool = True,
     limit: int = 30,
+    offset: int = 0,
 ) -> dict[str, Any]:
     """Search a conference edition's full schedule on Lacuna (for example
     NeurIPS 2026 across Sydney, Atlanta, and Paris): invited talks, tutorials,
     workshops, oral sessions, poster sessions, awards, town halls, socials,
     affinity events, competitions, rooms, local times, and specific paper
-    poster numbers (e.g. '#S1717') or oral slots.
+    poster numbers (e.g. '#S1717') or oral slots. Use `session` to filter to
+    an exact poster/oral session name and `offset` with `limit` to paginate.
     """
     venue_key, resolved_year = _normalize_schedule_venue_year(venue, int(year))
     params: dict[str, Any] = {
         "include_papers": bool(include_papers),
         "limit": max(1, min(200, int(limit))),
+        "offset": max(0, int(offset)),
     }
     if query.strip():
         params["q"] = query.strip()
@@ -1353,6 +1357,8 @@ async def search_conference_schedule(
         params["day"] = day.strip()
     if event_type.strip():
         params["event_type"] = event_type.strip()
+    if session.strip():
+        params["session"] = session.strip()
     try:
         payload = await api_payload(
             f"/api/v1/venues/{path_segment(venue_key)}/{resolved_year}/schedule",
