@@ -994,7 +994,14 @@ async def test_conference_schedule_and_program_tools(
     monkeypatch.setattr(tools, "api_payload", fake_api_payload)
 
     await tools.search_conference_schedule(
-        venue="NeurIPS 2026", year=2026, query="diffusion", hub="Sydney", event_type="tutorial"
+        venue="NeurIPS 2026",
+        year=2026,
+        query="diffusion",
+        hub="Sydney",
+        event_type="tutorial",
+        session="Poster Session 1",
+        limit=50,
+        offset=100,
     )
     await tools.get_conference_program(venue="neurips", year=2026, hub="Atlanta", day="2026-12-08")
     miss_sched = await tools.search_conference_schedule(venue="neurips", year=1999)
@@ -1007,10 +1014,12 @@ async def test_conference_schedule_and_program_tools(
             "/api/v1/venues/NeurIPS/2026/schedule",
             {
                 "include_papers": True,
-                "limit": 30,
+                "limit": 50,
+                "offset": 100,
                 "q": "diffusion",
                 "hub": "Sydney",
                 "event_type": "tutorial",
+                "session": "Poster Session 1",
             },
         ),
         (
