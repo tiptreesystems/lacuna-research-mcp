@@ -93,7 +93,9 @@ _RANKING_PROFILE_UNSUPPORTED_TYPES: dict[str, tuple[frozenset[str], str]] = {
     ),
 }
 
-_SEARCH_SORTS = frozenset({"relevance", "year_desc", "year_asc"})
+_PAPER_SEARCH_SORTS = frozenset({"relevance", "year_desc", "year_asc"})
+_RESOURCE_SEARCH_SORTS = frozenset({"relevance", "popular", "linked", "updated"})
+_SEARCH_SORTS = _PAPER_SEARCH_SORTS | _RESOURCE_SEARCH_SORTS
 
 # Text fields the server's lexical ranker accepts, mapped to the search types
 # whose documents actually carry that field (per the server's search indexer).
@@ -474,18 +476,24 @@ async def search_lacuna(
     and non-research web content.
 
     Resources: search_type="resource" searches GitHub repositories, Hugging
-    Face datasets/models, and Zenodo records that Lacuna has linked to at least
-    one paper. To find benchmark or evaluation datasets, use
-    search_type="resource" with resource_kind="dataset" (for example query
-    "image classification benchmark" or a dataset name like "ImageNet").
-    resource_kind accepts codebase, dataset, model, or demo (one value or a
-    list); provider accepts github, huggingface, or zenodo. Both filters require
-    search_type "resource" or "all" (with either filter set, only resources are
-    returned). Each result has an external `url`, a Lacuna `context_url`, and
-    `linked_paper_count`; call get_resource on its id to list the linked papers
-    (with their relationship to the resource), then get_paper on those papers
-    for reported results and numbers. Resource search does not support
-    date_from/date_to, venue, year sorting, or semantic ranking.
+    Face training & evaluation datasets/models, and Zenodo records that Lacuna
+    has linked to at least one paper. Use resource_kind="dataset" (with
+    provider="huggingface") to find training corpora, fine-tuning/RL mixtures,
+    or evaluation datasets; resource_kind="codebase" for implementations; and
+    resource_kind="model" for released checkpoints. resource_kind accepts
+    codebase, dataset, model, or demo (one value or a list); provider accepts
+    github, huggingface, or zenodo. Both filters require search_type "resource"
+    or "all" (with either filter set, only resources are returned). Each result
+    includes external `url`, Lacuna `context_url`, `access` (public vs gated),
+    `license`, `stars`, `downloads`, `likes`, and `linked_paper_count`; call
+    get_resource on its id to inspect its README/card excerpt, tags, and linked
+    papers (`dataset_for` when a paper introduced the dataset vs `uses_dataset`
+    when independent papers trained or evaluated on it), and check
+    search_benchmarks to distinguish held-out evaluation benchmarks from
+    training corpora. Resource search supports sort="relevance" (default),
+    "popular" (by stars/downloads), "linked" (by linked paper count), or
+    "updated"; it does not support date_from/date_to, venue, year sorting, or
+    semantic ranking.
 
     ranking_profile accepts:
     - default / lexical (default): production ranking; relevance-sorted paper
@@ -493,8 +501,10 @@ async def search_lacuna(
     - semantic: conceptual paper retrieval; supported for paper and all.
     - bm25_title_abstract / bm25: lexical paper matching over those fields.
 
-    sort accepts relevance (default), year_desc, or year_asc. Semantic ranking
-    cannot use year sorting; constrain recency with date_from/date_to instead.
+    sort accepts relevance (default), year_desc, or year_asc for paper/general
+    searches, and relevance (default), popular, linked, or updated for resource
+    searches. Semantic ranking cannot use year sorting; constrain recency with
+    date_from/date_to instead.
     date_from and date_to are inclusive YYYY, YYYY-MM, or YYYY-MM-DD bounds.
     venue filters by conference acronym or venue key (for example "NeurIPS" or
     "ICLR"); constrain years with date_from/date_to rather than appending a year
@@ -535,10 +545,15 @@ async def search_lacuna(
     venue, date_from, date_to = _normalize_venue_filter(venue, date_from, date_to)
     normalized_ranking_profile = _normalize_ranking_profile(ranking_profile, validation_type)
     normalized_sort = _normalize_sort(sort)
-    if resource_only and normalized_sort != "relevance":
+    if resource_only and normalized_sort not in _RESOURCE_SEARCH_SORTS:
         raise ValueError(
             f"sort {sort!r} is not supported for resource search; resources have no "
-            "year, so the server would silently return relevance order."
+            "year. Use 'relevance', 'popular', 'linked', or 'updated' instead."
+        )
+    if not resource_only and normalized_sort not in _PAPER_SEARCH_SORTS:
+        raise ValueError(
+            f"sort {sort!r} is only supported for resource search "
+            "(search_type='resource' or with resource_kind/provider filters)."
         )
     normalized_fields = _normalize_fields(fields, validation_type)
     if normalized_ranking_profile == "semantic" and normalized_fields is not None:
@@ -1169,6 +1184,7 @@ async def search_benchmarks(
     modality: str = "",
     task: str = "",
     family: str = "",
+    reproducible_only: bool = False,
     sort: str = "papers",
     limit: int = 25,
     offset: int = 0,
@@ -1179,8 +1195,10 @@ async def search_benchmarks(
     leaderboards, evaluation benchmarks, or cross-paper score comparisons.
     Resolves aliases (such as IN-1K, GSM-8K, MS-COCO, SmellNet) and returns
     paper_count, recent_paper_count (2025-2026), observation_count, default_task,
-    and modality. Pass a result's `slug` or `url` to get_benchmark_results for
-    protocol-matched cohorts and reported paper scores.
+    and modality. Pass `reproducible_only=True` to filter to benchmarks with a
+    live-verified reproducible open-weights baseline. Pass a result's `slug` or
+    `url` to get_benchmark_results for protocol-matched cohorts and reported
+    paper scores.
 
     sort accepts papers (default), trending (2025-2026 momentum), observations,
     name, or overview.
@@ -1203,6 +1221,8 @@ async def search_benchmarks(
         params["task"] = task.strip()
     if family.strip():
         params["family"] = family.strip()
+    if reproducible_only:
+        params["reproducible_only"] = True
     payload = await api_payload("/api/v1/benchmarks", params=params)
     return _filter_embedded_papers(payload)
 
@@ -1283,8 +1303,13 @@ async def get_benchmark_results(
 
 
 async def get_paper_benchmarks(artifact_id_or_url: PaperRef) -> dict[str, Any]:
-    """Return empirical benchmark results and verbatim evidence quotes extracted
-    from one paper, separated into proposed vs comparator measurements.
+    """Return empirical benchmark results, verbatim evidence quotes, grounded
+    training/evaluation compute (`protocol_compute`: hardware, GPU count,
+    training GPU-hours), citation impact (`citation_impact`), and verified
+    reproducibility metadata (`reproducibility`: live code repository,
+    framework, verified datasets, estimated single-GPU hours, external API
+    dependencies, hyperparameters, and reproduction notes, when audited) for one
+    paper or Work, separated into proposed vs comparator measurements.
 
     Accepts a Lacuna paper artifact ID (`art_...`), Work ID (`wrk_...`), Lacuna
     paper/work URL, arXiv ID, DOI, or OpenReview URL.
