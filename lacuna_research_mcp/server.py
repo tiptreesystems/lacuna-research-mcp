@@ -48,7 +48,8 @@ SERVER_INSTRUCTIONS = (
     "\n- Empirical benchmarks, leaderboards or SOTA numbers: search_benchmarks "
     '(or search_lacuna(search_type="benchmark")), then get_benchmark_results '
     "for protocol-matched cohorts and all papers reporting scores on it. Use "
-    "get_paper_benchmarks for all benchmark scores reported by one paper."
+    "get_paper_benchmarks for all benchmark scores, grounded training/eval "
+    "compute, citation impact, and reproducibility checks reported for one paper."
     "\n- Conference schedules & programs (e.g. NeurIPS 2026 across Sydney, "
     "Atlanta, and Paris): search_conference_schedule for talks, tutorials, "
     "workshops, rooms, local times, and paper poster/oral slots; "
@@ -64,8 +65,10 @@ SERVER_INSTRUCTIONS = (
     "\n- Where a field is heading: get_direction for the map of a direction and "
     'its neighbors; search_lacuna(search_type="hypothesis") and get_hypothesis '
     "for open research ideas."
-    '\n- Code, datasets or models: search_lacuna(search_type="resource"), then '
-    "get_resource for the papers that use them."
+    '\n- Code, datasets or models: search_lacuna(search_type="resource", '
+    'resource_kind="codebase"|"dataset"|"model", sort="popular"|"linked"|"relevance"), '
+    "then get_resource for download/star counts, card/README excerpts, and "
+    "linked papers (dataset_for vs uses_dataset)."
     "\n\nKeep calls small. Default views are compact; request a full view only "
     "when a field you need is missing. One well-phrased search is better than "
     "several paraphrases of it."

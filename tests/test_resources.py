@@ -185,6 +185,8 @@ async def test_blank_resource_filters_do_not_restrict_all_search(
             "venue not supported",
         ),
         ({"search_type": "resource", "sort": "year_desc"}, "not supported for resource search"),
+        ({"search_type": "paper", "sort": "popular"}, "only supported for resource search"),
+        ({"search_type": "all", "sort": "linked"}, "only supported for resource search"),
         ({"search_type": "resource", "ranking_profile": "semantic"}, "semantic embeddings"),
         (
             {"search_type": "all", "provider": "github", "ranking_profile": "semantic"},
@@ -216,6 +218,19 @@ async def test_resource_search_accepts_resource_fields_and_bm25(monkeypatch):
     params = calls[0][1]
     assert params["ranking_profile"] == "bm25_title_abstract"
     assert params["fields"] == "title^2,description,topics,paper_titles,provider_key"
+
+
+@pytest.mark.parametrize("resource_sort", ("popular", "linked", "updated"))
+async def test_resource_search_accepts_popularity_and_link_sorts(monkeypatch, resource_sort):
+    calls = _capture_search(monkeypatch)
+    await tools.search_lacuna(
+        "math reasoning",
+        search_type="resource",
+        resource_kind="dataset",
+        provider="huggingface",
+        sort=resource_sort,
+    )
+    assert calls[0][1]["sort"] == resource_sort
 
 
 @pytest.mark.parametrize(
