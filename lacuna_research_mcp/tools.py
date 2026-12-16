@@ -28,6 +28,7 @@ from lacuna_research_mcp.ids import (
     extract_route_key,
     extract_venue_key_year,
     extract_work_page_id,
+    is_benchmark_reference,
     is_web_url,
     path_segment,
 )
@@ -229,6 +230,7 @@ _PAPER_VIEW_ROUTES: dict[str, str] = {
     "concepts": "/api/v1/papers/{artifact_id}/concepts",
     "neighbors": "/api/v1/papers/{artifact_id}/neighbors",
     "fulltext": "/api/v1/papers/{artifact_id}/fulltext",
+    "benchmarks": "/api/v1/papers/{artifact_id}/benchmarks",
 }
 
 _DIRECTION_VIEW_ROUTES: dict[str, str] = {
@@ -273,6 +275,7 @@ PaperView = Annotated[
         "concepts",
         "neighbors",
         "fulltext",
+        "benchmarks",
     ],
     _CompactAsContext,
 ]
@@ -329,7 +332,16 @@ DirectionRef = Annotated[
     ),
 ]
 ResourceRef = Annotated[
-    str, _named("resource_id_or_url", "resource_id", "resource_url", "resource")
+    str,
+    _named(
+        "resource_id_or_url",
+        "resource_id",
+        "resource_url",
+        "resource",
+        "benchmark_id_or_url",
+        "benchmark",
+        "slug",
+    ),
 ]
 _AUTHOR_NAMES = ("author_id_or_url", "author_id", "author_url", "author_name", "author")
 AuthorRef = Annotated[str, _named(*_AUTHOR_NAMES)]
@@ -440,27 +452,28 @@ async def search_lacuna(
     fields: str | None = None,
     resource_kind: str | list[str] | None = None,
     provider: str | list[str] | None = None,
+    tag: str | list[str] | None = None,
+    exclude_tag: str | list[str] | None = None,
+    include_snippet: bool = False,
 ) -> dict[str, Any]:
-    """Search Lacuna's ML/AI corpus for papers, benchmarks, research directions,
-    authors, venues, institutions, novel research hypotheses, and research
-    resources (code repositories, datasets, models, and demos linked to papers).
+    """Search Lacuna's ML/AI corpus for papers, research directions, authors,
+    venues, institutions, novel research hypotheses, and research resources
+    (code repositories, datasets, models, demos, and benchmarks).
 
     Start here for any question without an ID, EXCEPT:
     - If you already have an arXiv ID, DOI, or arXiv/DOI/OpenReview URL, call
       get_paper directly.
-    - For benchmark scores, leaderboards, or SOTA comparisons, call
-      search_benchmarks and get_benchmark_results directly instead of searching
-      papers.
+    - For scores, leaderboards or SOTA on a benchmark you can name, call
+      get_resource with that name.
 
     Set search_type to match the question (do not default to "paper" for
-    non-paper questions): paper for literature; benchmark for empirical ML
-    benchmarks and leaderboards; cluster for a research direction ("who works
-    on X", "what is the state of X", field maps — then call get_direction);
-    author, institution or venue for a person, a lab or a conference;
-    hypothesis for open research ideas; resource for code, datasets and models.
-    Then pass a result's id or url to the matching detail tool (get_paper,
-    get_benchmark_results, get_direction, get_author_context, get_resource,
-    etc.).
+    non-paper questions): paper for literature; cluster for a research
+    direction ("who works on X", "what is the state of X", field maps — then
+    call get_direction); author, institution or venue for a person, a lab or a
+    conference; hypothesis for open research ideas; resource for code,
+    datasets, models and benchmarks. Then pass a result's id or url to the
+    matching detail tool (get_paper, get_direction, get_author_context,
+    get_resource, etc.).
 
     A query that is an arXiv ID, a DOI, or an arXiv, DOI or OpenReview URL
     returns that exact paper. Paper results carry `identifiers` (arXiv ID, DOI,
@@ -469,11 +482,17 @@ async def search_lacuna(
     For novel ML/AI research ideas, use search_type="hypothesis", then
     get_hypothesis on promising results.
 
-    search_type accepts all, cluster, paper, benchmark, author, institution,
-    venue, hypothesis, or resource. Use paper for literature and get_paper to
-    read a result; use benchmark or search_benchmarks / get_benchmark_results
-    for reported scores across papers. Use other sources for biographies, news,
-    and non-research web content.
+    search_type accepts all, cluster, paper, author, institution, venue,
+    hypothesis, or resource. Use paper for literature and get_paper to read a
+    result. Use other sources for biographies, news, and non-research web
+    content.
+
+    include_snippet=True adds a short summary or abstract excerpt to each paper.
+
+    Benchmarks: resource_kind="benchmark" searches evaluation benchmarks. It
+    matches their names, so use a name or one short keyword ("math", "robot"). Each result has its paper and score counts and the best reported
+    scores; call get_resource on its id for the leaderboards. Search benchmarks
+    on their own: no other resource_kind, filter, sort or ranking applies.
 
     Resources: search_type="resource" searches GitHub repositories, Hugging
     Face training & evaluation datasets/models, and Zenodo records that Lacuna
@@ -481,16 +500,18 @@ async def search_lacuna(
     provider="huggingface") to find training corpora, fine-tuning/RL mixtures,
     or evaluation datasets; resource_kind="codebase" for implementations; and
     resource_kind="model" for released checkpoints. resource_kind accepts
-    codebase, dataset, model, or demo (one value or a list); provider accepts
-    github, huggingface, or zenodo. Both filters require search_type "resource"
+    codebase, dataset, model, demo (one value or a list), or benchmark;
+    provider accepts github, huggingface, or zenodo. Both filters require search_type "resource"
     or "all" (with either filter set, only resources are returned). Each result
     includes external `url`, Lacuna `context_url`, `access` (public vs gated),
     `license`, `stars`, `downloads`, `likes`, and `linked_paper_count`; call
     get_resource on its id to inspect its README/card excerpt, tags, and linked
     papers (`dataset_for` when a paper introduced the dataset vs `uses_dataset`
-    when independent papers trained or evaluated on it), and check
-    search_benchmarks to distinguish held-out evaluation benchmarks from
-    training corpora. Resource search supports sort="relevance" (default),
+    when independent papers trained or evaluated on it). tag and exclude_tag
+    filter on Lacuna's own labels, for example stage:sft, role:sft-dataset,
+    domain:math-reasoning, modality:text, or exclude_tag="hygiene:eval-holdout"
+    to keep evaluation data out of a training search; results list theirs in
+    `canonical_tags`. Resource search supports sort="relevance" (default),
     "popular" (by stars/downloads), "linked" (by linked paper count), or
     "updated"; it does not support date_from/date_to, venue, year sorting, or
     semantic ranking.
@@ -525,9 +546,36 @@ async def search_lacuna(
         raise ValueError("author_id_or_url requires search_type='paper'")
     resource_kinds = _normalize_str_list(resource_kind)
     providers = _normalize_str_list(provider)
+    tags = _normalize_str_list(tag)
+    exclude_tags = _normalize_str_list(exclude_tag)
+    if normalized_type in {"all", "resource"} and "benchmark" in {
+        kind.strip().lower() for kind in resource_kinds
+    }:
+        if len(resource_kinds) > 1:
+            raise ValueError(
+                "resource_kind='benchmark' cannot be combined with other kinds; "
+                "search benchmarks on their own."
+            )
+        normalized_type = "benchmark"
+        resource_kinds = []
+    if normalized_type == "benchmark":
+        ignored = {
+            "resource_kind": resource_kinds,
+            "provider": providers,
+            "tag": tags,
+            "exclude_tag": exclude_tags,
+            "date_from": date_from,
+            "date_to": date_to,
+            "venue": venue,
+            "sort": _normalize_sort(sort) != "relevance",
+        }
+        unsupported = [name for name, value in ignored.items() if value]
+        if unsupported:
+            raise ValueError(f"{', '.join(unsupported)} not supported for benchmark search.")
     # Nonempty filters restrict an "all" search to resources; the server validates values.
     resource_only = normalized_type == "resource" or (
-        normalized_type == "all" and any(value.strip() for value in [*resource_kinds, *providers])
+        normalized_type == "all"
+        and any(value.strip() for value in [*resource_kinds, *providers, *tags, *exclude_tags])
     )
     validation_type = "resource" if resource_only else normalized_type
     if resource_only:
@@ -592,6 +640,12 @@ async def search_lacuna(
         params["kind"] = resource_kinds
     if providers:
         params["provider"] = providers
+    if tags:
+        params["tag"] = tags
+    if exclude_tags:
+        params["exclude_tag"] = exclude_tags
+    if include_snippet:
+        params["include_snippet"] = True
 
     payload = await api_payload("/api/v1/search", params=params)
     return _filter_embedded_papers(payload)
@@ -847,8 +901,7 @@ async def get_paper(
     benchmarks) before requesting `fulltext` — especially for DOI-only papers,
     where Lacuna usually holds the summary/metadata but not the publisher PDF.
     When a result includes linked directions, resources, or benchmarks, follow
-    up with get_direction, get_resource, or get_benchmark_results instead of
-    re-searching.
+    up with get_direction or get_resource instead of re-searching.
 
     include_resources adds linked resources (code repositories, datasets, models,
     and demos) in context and full views by default. Pass False to omit them;
@@ -883,6 +936,10 @@ async def get_paper(
       tables can be garbled. Lacuna holds text for most arXiv papers and for
       fewer papers known only by DOI; a paper without text returns
       `available: false`.
+    - "benchmarks": every benchmark score the paper reports, split into its own
+      results (`proposed`) and the ones it compares against (`comparators`),
+      each with a verbatim source quote, plus training and evaluation compute
+      and reproducibility details when Lacuna has them.
 
     figure_limit (context view only) caps the figure preview (server default 3).
     Pass 0 to suppress figure previews while keeping a `figures_truncated` signal.
@@ -911,6 +968,10 @@ async def get_paper(
             return _paper_not_found(identifier)
         artifact_id_or_url = resolved
     work_id = extract_work_page_id(artifact_id_or_url)
+    if work_id is not None and normalized_view == "benchmarks":
+        return _filter_embedded_papers(
+            await api_payload(f"/api/v1/works/{path_segment(work_id)}/benchmarks")
+        )
     if work_id is not None:
         context = await api_payload(
             f"/api/v1/context/work/{path_segment(work_id)}",
@@ -942,20 +1003,48 @@ async def get_paper(
         raise
 
 
-async def get_resource(resource_id_or_url: ResourceRef) -> dict[str, Any]:
-    """Fetch a Lacuna research resource (code repository, dataset, model, or demo).
+async def get_resource(
+    resource_id_or_url: ResourceRef,
+    task: str = "",
+    metric: str = "",
+    role: str = "",
+    limit: int = 10,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Fetch a Lacuna research resource: a code repository, dataset, model, demo,
+    or benchmark.
 
-    Accepts a resource artifact ID (art_...) or a Lacuna resource URL
-    containing that ID (/resource/<slug>/art_...).
+    Accepts a resource ID (art_...) or Lacuna /resource/... URL. For a benchmark,
+    pass its ID (bmk_...), its Lacuna /benchmark/... URL, or just its name
+    ("gsm8k", "IN-1K", "MS-COCO"). An unknown benchmark name returns
+    `found: false` with the closest matches.
 
-    The response includes the external url, a summary, facets (tasks, modalities,
-    size, license, access), provider metrics, a README/card excerpt,
-    `publications` (linked papers with paper_id, title,
+    Repositories, datasets, models and demos return the external url, a summary,
+    facets (tasks, modalities, size, license, access), provider metrics, a
+    README/card excerpt, `publications` (linked papers with paper_id, title,
     venue, year, and relationship such as dataset_for or code_for), related
-    research directions, and other resources mentioned by this one. Pass a
-    publication's paper_id to get_paper to read the paper and its reported
-    results.
+    research directions, and other resources mentioned by this one.
+
+    Benchmarks (kind "benchmark") return the scores papers report on them. Use
+    this for SOTA, leaderboard and "how do methods compare on X" questions:
+    - `leaderboards`: scores measured the same way (task, metric, split, regime),
+      best first, `limit` papers each, with method, setting and a source quote.
+      The largest ones are returned; `other_leaderboards` lists the rest so you
+      can ask again with their task and metric. Compare scores only within one
+      leaderboard.
+    - `scores`: every reported score, including quoted baselines and ablations,
+      paged with limit and offset. `role` narrows it to proposed, baseline,
+      ablation or unclear.
+    - `resources`: the datasets and repositories for the benchmark, and
+      `publications`: the paper that introduced it.
+
+    task, metric, role, limit and offset apply only to benchmarks. Pass any
+    paper_id to get_paper; its "benchmarks" view has all of one paper's scores.
     """
+    if is_benchmark_reference(resource_id_or_url):
+        return await _benchmark_resource(
+            resource_id_or_url, task=task, metric=metric, role=role, limit=limit, offset=offset
+        )
     resource_id = extract_resource_id(resource_id_or_url)
     try:
         payload = await api_payload(f"/api/v1/resources/{path_segment(resource_id)}")
@@ -969,6 +1058,109 @@ async def get_resource(resource_id_or_url: ResourceRef) -> dict[str, Any]:
         ) from exc
     payload["resource_id"] = resource_id
     return payload
+
+
+# A popular benchmark has dozens of leaderboards with hundreds of papers each;
+# GSM8K alone is over 600 KB. Only the largest few are returned in full.
+_LEADERBOARDS_SHOWN = 5
+
+
+def _leaderboard_heading(cohort: dict[str, Any]) -> dict[str, Any]:
+    keys = ("task", "metric_key", "metric_label", "unit", "higher_is_better", "split", "regime")
+    heading = {key: cohort[key] for key in keys if cohort.get(key) is not None}
+    heading["scores_total"] = len(cohort.get("points") or [])
+    return heading
+
+
+def _leaderboard(cohort: dict[str, Any], limit: int) -> dict[str, Any]:
+    points = [point for point in cohort.get("points") or [] if isinstance(point, dict)]
+    scored = [point for point in points if isinstance(point.get("value"), int | float)]
+    # Without a known direction there is no "best"; keep the newest scores.
+    if isinstance(cohort.get("higher_is_better"), bool):
+        order = "best_first"
+        scored.sort(key=lambda point: point["value"], reverse=cohort["higher_is_better"])
+    else:
+        order = "newest_first"
+        scored.sort(key=lambda point: str(point.get("published_date") or ""), reverse=True)
+    result = _leaderboard_heading(cohort)
+    if cohort.get("protocol_note"):
+        result["protocol_note"] = cohort["protocol_note"]
+    return {**result, "order": order, "scores": scored[:limit]}
+
+
+async def _benchmark_resource(
+    reference: str, *, task: str, metric: str, role: str, limit: int, offset: int
+) -> dict[str, Any]:
+    _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
+    norm_role = role.strip().lower()
+    if norm_role and norm_role not in _BENCHMARK_ROLES:
+        valid = ", ".join(sorted(_BENCHMARK_ROLES))
+        raise ValueError(f"Invalid role {role!r}. Valid values: {valid}")
+    identifier = extract_benchmark_identifier(reference)
+    filters = {"task": task.strip(), "metric": metric.strip(), "role": norm_role}
+    params: dict[str, Any] = {"sort": "score", "limit": limit, "offset": offset}
+    params.update({key: value for key, value in filters.items() if value})
+    try:
+        payload = await api_payload(f"/api/v1/benchmarks/{path_segment(identifier)}", params=params)
+    except LacunaMCPError as exc:
+        if exc.status_code != 404:
+            raise
+        listing = await api_payload("/api/v1/benchmarks", params={"q": identifier, "limit": 5})
+        return {
+            "found": False,
+            "kind": "benchmark",
+            "message": f"Lacuna has no benchmark named {identifier!r}.",
+            "closest_matches": [
+                {key: item.get(key) for key in ("id", "name", "url", "paper_count")}
+                for item in listing.get("items") or []
+            ],
+        }
+
+    benchmark = payload.get("benchmark") or {}
+    cohorts = [cohort for cohort in payload.get("cohorts") or [] if isinstance(cohort, dict)]
+    if filters["metric"]:
+        # The API applies the metric filter to the score list but not to cohorts.
+        wanted = _metric_key(filters["metric"])
+        cohorts = [
+            cohort
+            for cohort in cohorts
+            if wanted in {_metric_key(cohort.get(key)) for key in ("metric_key", "metric_label")}
+        ]
+    cohorts.sort(key=lambda cohort: len(cohort.get("points") or []), reverse=True)
+    introducing = payload.get("introducing_paper") or benchmark.get("introducing_paper")
+    result: dict[str, Any] = {
+        "resource_id": benchmark.get("id"),
+        "kind": "benchmark",
+        "provider": "lacuna",
+        "title": benchmark.get("name"),
+        "url": benchmark.get("url"),
+        "facets": {
+            "task": benchmark.get("default_task"),
+            "modality": benchmark.get("modality"),
+        },
+        "metrics": {
+            "papers": benchmark.get("paper_count"),
+            "scores": benchmark.get("observation_count"),
+        },
+        "publications": [{**introducing, "relationship": "introduced"}] if introducing else [],
+        "resources": payload.get("resources") or benchmark.get("resources") or [],
+        "variants": [
+            {key: variant.get(key) for key in ("id", "name", "url", "paper_count")}
+            for variant in payload.get("variants") or []
+        ],
+        "leaderboards": [_leaderboard(cohort, limit) for cohort in cohorts[:_LEADERBOARDS_SHOWN]],
+        "other_leaderboards": [
+            _leaderboard_heading(cohort) for cohort in cohorts[_LEADERBOARDS_SHOWN:]
+        ],
+        "scores": payload.get("observations") or {},
+    }
+    if payload.get("reproducible_baseline"):
+        result["reproducible_baseline"] = payload["reproducible_baseline"]
+    return _filter_embedded_papers(result)
+
+
+def _metric_key(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
 
 
 async def get_author_papers(
@@ -1360,6 +1552,8 @@ async def search_conference_schedule(
     include_papers: bool = True,
     limit: int = 30,
     offset: int = 0,
+    view: Literal["search", "program"] = "search",
+    include_breaks: bool = False,
 ) -> dict[str, Any]:
     """Search a conference edition's full schedule on Lacuna (for example
     NeurIPS 2026 across Sydney, Atlanta, and Paris): invited talks, tutorials,
@@ -1367,7 +1561,28 @@ async def search_conference_schedule(
     affinity events, competitions, rooms, local times, and specific paper
     poster numbers (e.g. '#S1717') or oral slots. Use `session` to filter to
     an exact poster/oral session name and `offset` with `limit` to paginate.
+
+    view="program" returns the whole program in time order, grouped by hub and
+    day, without individual papers. Narrow it with `hub` and `day`;
+    include_breaks=True adds breaks. The other filters apply only to the
+    default "search" view.
     """
+    if view == "program":
+        ignored = {
+            "query": query.strip(),
+            "event_type": event_type.strip(),
+            "session": session.strip(),
+            "offset": offset,
+        }
+        unsupported = [name for name, value in ignored.items() if value]
+        if unsupported:
+            raise ValueError(
+                f"{', '.join(unsupported)} not supported with view='program'; "
+                "use the default view to search the schedule."
+            )
+        return await get_conference_program(
+            venue=venue, year=year, hub=hub, day=day, include_breaks=include_breaks
+        )
     venue_key, resolved_year = _normalize_schedule_venue_year(venue, int(year))
     params: dict[str, Any] = {
         "include_papers": bool(include_papers),
@@ -1436,13 +1651,21 @@ async def get_conference_program(
     return _filter_embedded_papers(payload)
 
 
+async def list_resource_tags(
+    prefix: str = "", kind: str = "", include_zero: bool = False
+) -> dict[str, Any]:
+    """List Lacuna's resource tags with how many resources carry each one."""
+    params: dict[str, Any] = {"include_zero": bool(include_zero)}
+    if prefix.strip():
+        params["prefix"] = prefix.strip()
+    if kind.strip():
+        params["kind"] = kind.strip()
+    return await api_payload("/api/v1/tags", params=params)
+
+
 TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
     search_lacuna,
-    search_benchmarks,
-    get_benchmark_results,
-    get_paper_benchmarks,
     search_conference_schedule,
-    get_conference_program,
     get_hypothesis,
     get_direction,
     get_direction_papers,
@@ -1457,14 +1680,20 @@ TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
     get_institution_authors,
 )
 
+# Tools that other tools now cover. Clients that saved an earlier tool list can
+# still call them, but they are no longer listed.
+RETIRED_TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
+    search_benchmarks,
+    get_benchmark_results,
+    get_paper_benchmarks,
+    get_conference_program,
+    list_resource_tags,
+)
+
 # Human-readable titles shown by MCP clients, keyed by tool function name.
 TOOL_TITLES: dict[str, str] = {
     "search_lacuna": "Search Lacuna",
-    "search_benchmarks": "Search Benchmarks",
-    "get_benchmark_results": "Get Benchmark Results",
-    "get_paper_benchmarks": "Get Paper Benchmarks",
     "search_conference_schedule": "Search Conference Schedule",
-    "get_conference_program": "Get Conference Program",
     "get_hypothesis": "Get Research Proposal",
     "get_direction": "Get Research Direction",
     "get_direction_papers": "List Direction Papers",

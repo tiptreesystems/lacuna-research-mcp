@@ -110,7 +110,6 @@ async def test_resource_search_type_aliases(monkeypatch, search_type):
         ("software,model", ["software,model"]),
         (["dataset", "model", "dataset"], ["dataset", "model", "dataset"]),
         (["demo"], ["demo"]),
-        ("benchmark", ["benchmark"]),
     ],
 )
 async def test_resource_kind_forwarded_as_repeated_kind(monkeypatch, resource_kind, expected):

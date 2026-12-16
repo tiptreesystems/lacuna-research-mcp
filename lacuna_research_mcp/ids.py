@@ -90,6 +90,18 @@ def extract_benchmark_identifier(value: str) -> str:
     return value
 
 
+def is_benchmark_reference(value: str) -> bool:
+    """True for a benchmark ID, a /benchmark/ URL, or a bare benchmark name.
+
+    Every other resource is named by an art_... ID or a URL, so a bare name can
+    only be a benchmark. A provider key such as openai/gsm8k is not one.
+    """
+    value = value.strip()
+    if re.search(r"/benchmark/[^?#]", value):
+        return True
+    return bool(value) and "/" not in value and not re.match(r"(art|wrk|aut)_", value)
+
+
 def extract_work_page_id(value: str) -> str | None:
     """Return the Work ID or readable name a Work page address carries.
 
