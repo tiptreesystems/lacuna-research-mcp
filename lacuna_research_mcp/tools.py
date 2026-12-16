@@ -438,6 +438,50 @@ def _normalize_str_list(value: str | list[str] | None) -> list[str]:
     return list(value)
 
 
+_BENCHMARK_SEARCH_SORTS = {"relevance": "papers", "popular": "papers", "trending": "trending"}
+
+
+async def _filtered_benchmark_search(
+    query: str,
+    *,
+    filters: dict[str, str],
+    reproducible_only: bool,
+    sort: str,
+    limit: int,
+    offset: int,
+) -> dict[str, Any]:
+    """Search benchmarks with filters the general search route does not take."""
+    params: dict[str, Any] = {"sort": sort, "limit": limit, "offset": offset, **filters}
+    if query.strip():
+        params["q"] = query.strip()
+    if reproducible_only:
+        params["reproducible_only"] = True
+    listing = await api_payload("/api/v1/benchmarks", params=params)
+    results = [
+        {
+            "type": "benchmark",
+            "id": item.get("id"),
+            "title": item.get("name"),
+            "url": item.get("url"),
+            "n_papers": item.get("paper_count"),
+            "n_recent_papers": item.get("recent_paper_count"),
+            "n_observations": item.get("observation_count"),
+            "default_task": item.get("default_task"),
+            "modality": item.get("modality"),
+            "introducing_paper": item.get("introducing_paper"),
+        }
+        for item in listing.get("items") or []
+    ]
+    return _filter_embedded_papers(
+        {
+            "query": query,
+            "type_filter": "benchmark",
+            "total_results": listing.get("total"),
+            "results": results,
+        }
+    )
+
+
 async def search_lacuna(
     query: str,
     search_type: SearchTypeParam = "all",
@@ -455,6 +499,10 @@ async def search_lacuna(
     tag: str | list[str] | None = None,
     exclude_tag: str | list[str] | None = None,
     include_snippet: bool = False,
+    task: str = "",
+    modality: str = "",
+    family: str = "",
+    reproducible_only: bool = False,
 ) -> dict[str, Any]:
     """Search Lacuna's ML/AI corpus for papers, research directions, authors,
     venues, institutions, novel research hypotheses, and research resources
@@ -489,10 +537,15 @@ async def search_lacuna(
 
     include_snippet=True adds a short summary or abstract excerpt to each paper.
 
-    Benchmarks: resource_kind="benchmark" searches evaluation benchmarks. It
-    matches their names, so use a name or one short keyword ("math", "robot"). Each result has its paper and score counts and the best reported
-    scores; call get_resource on its id for the leaderboards. Search benchmarks
-    on their own: no other resource_kind, filter, sort or ranking applies.
+    Benchmarks: resource_kind="benchmark" searches evaluation benchmarks by name
+    or topic ("gsm8k", "mathematical reasoning", "medical imaging"). Call
+    get_resource on a result's id for its leaderboards. Narrow with task
+    ("mathematical-reasoning"), modality (vision, language, video, audio,
+    multimodal, tabular, graph, code), family ("imagenet"), or
+    reproducible_only=True for benchmarks with a verified open-weights baseline;
+    with any of these, query may be "". sort accepts relevance, popular (most
+    papers) or trending (recent papers). Search benchmarks on their own: other
+    kinds, provider, tags, dates and venue do not apply to them.
 
     Resources: search_type="resource" searches GitHub repositories, Hugging
     Face training & evaluation datasets/models, and Zenodo records that Lacuna
@@ -567,11 +620,32 @@ async def search_lacuna(
             "date_from": date_from,
             "date_to": date_to,
             "venue": venue,
-            "sort": _normalize_sort(sort) != "relevance",
+            "fields": fields,
         }
         unsupported = [name for name, value in ignored.items() if value]
         if unsupported:
             raise ValueError(f"{', '.join(unsupported)} not supported for benchmark search.")
+        _normalize_ranking_profile(ranking_profile, normalized_type)
+        benchmark_sort = str(sort or "relevance").strip().lower()
+        if benchmark_sort not in _BENCHMARK_SEARCH_SORTS:
+            valid = ", ".join(sorted(_BENCHMARK_SEARCH_SORTS))
+            raise ValueError(f"Invalid sort {sort!r} for benchmarks. Valid values: {valid}")
+        filters = {"task": task, "modality": modality, "family": family}
+        filters = {key: value.strip() for key, value in filters.items() if value.strip()}
+        if filters or reproducible_only or benchmark_sort != "relevance":
+            return await _filtered_benchmark_search(
+                query,
+                filters=filters,
+                reproducible_only=reproducible_only,
+                sort=_BENCHMARK_SEARCH_SORTS[benchmark_sort],
+                limit=max(1, min(limit, SEARCH_MAX_LIMIT)),
+                offset=max(0, offset),
+            )
+    elif task or modality or family or reproducible_only:
+        raise ValueError(
+            "task, modality, family and reproducible_only apply only to benchmarks; "
+            "add search_type='resource' and resource_kind='benchmark'."
+        )
     # Nonempty filters restrict an "all" search to resources; the server validates values.
     resource_only = normalized_type == "resource" or (
         normalized_type == "all"
@@ -1007,7 +1081,12 @@ async def get_resource(
     resource_id_or_url: ResourceRef,
     task: str = "",
     metric: str = "",
+    split: str = "",
+    regime: str = "",
     role: str = "",
+    provenance: str = "",
+    query: str = "",
+    sort: str = "score",
     limit: int = 10,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -1023,27 +1102,42 @@ async def get_resource(
     facets (tasks, modalities, size, license, access), provider metrics, a
     README/card excerpt, `publications` (linked papers with paper_id, title,
     venue, year, and relationship such as dataset_for or code_for), related
-    research directions, and other resources mentioned by this one.
+    research directions, other resources mentioned by this one, and the
+    `benchmarks` that use it.
 
     Benchmarks (kind "benchmark") return the scores papers report on them. Use
     this for SOTA, leaderboard and "how do methods compare on X" questions:
     - `leaderboards`: scores measured the same way (task, metric, split, regime),
       best first, `limit` papers each, with method, setting and a source quote.
       The largest ones are returned; `other_leaderboards` lists the rest so you
-      can ask again with their task and metric. Compare scores only within one
-      leaderboard.
+      can ask again with their task, metric, split and regime. Compare scores
+      only within one leaderboard.
     - `scores`: every reported score, including quoted baselines and ablations,
-      paged with limit and offset. `role` narrows it to proposed, baseline,
-      ablation or unclear.
+      paged with limit and offset. Three filters apply only here: `role`
+      (proposed, baseline, ablation, unclear), `provenance` (measured, quoted,
+      unclear) and `query` (words in the method, model or paper title).
     - `resources`: the datasets and repositories for the benchmark, and
       `publications`: the paper that introduced it.
 
-    task, metric, role, limit and offset apply only to benchmarks. Pass any
-    paper_id to get_paper; its "benchmarks" view has all of one paper's scores.
+    task, metric, split ("test") and regime ("0-shot", "cot") narrow both lists;
+    sort="year" puts the newest scores first instead of the best. All arguments
+    after the first apply only to benchmarks. Pass any paper_id to get_paper; its "benchmarks" view has all of one paper's scores.
     """
     if is_benchmark_reference(resource_id_or_url):
         return await _benchmark_resource(
-            resource_id_or_url, task=task, metric=metric, role=role, limit=limit, offset=offset
+            resource_id_or_url,
+            filters={
+                "task": task,
+                "metric": metric,
+                "split": split,
+                "regime": regime,
+                "role": role.lower(),
+                "provenance": provenance.lower(),
+                "q": query,
+            },
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
     resource_id = extract_resource_id(resource_id_or_url)
     try:
@@ -1072,11 +1166,11 @@ def _leaderboard_heading(cohort: dict[str, Any]) -> dict[str, Any]:
     return heading
 
 
-def _leaderboard(cohort: dict[str, Any], limit: int) -> dict[str, Any]:
+def _leaderboard(cohort: dict[str, Any], sort: str, limit: int) -> dict[str, Any]:
     points = [point for point in cohort.get("points") or [] if isinstance(point, dict)]
     scored = [point for point in points if isinstance(point.get("value"), int | float)]
     # Without a known direction there is no "best"; keep the newest scores.
-    if isinstance(cohort.get("higher_is_better"), bool):
+    if sort == "score" and isinstance(cohort.get("higher_is_better"), bool):
         order = "best_first"
         scored.sort(key=lambda point: point["value"], reverse=cohort["higher_is_better"])
     else:
@@ -1089,17 +1183,22 @@ def _leaderboard(cohort: dict[str, Any], limit: int) -> dict[str, Any]:
 
 
 async def _benchmark_resource(
-    reference: str, *, task: str, metric: str, role: str, limit: int, offset: int
+    reference: str, *, filters: dict[str, str], sort: str, limit: int, offset: int
 ) -> dict[str, Any]:
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
-    norm_role = role.strip().lower()
-    if norm_role and norm_role not in _BENCHMARK_ROLES:
-        valid = ", ".join(sorted(_BENCHMARK_ROLES))
-        raise ValueError(f"Invalid role {role!r}. Valid values: {valid}")
+    filters = {key: value.strip() for key, value in filters.items() if value.strip()}
+    norm_sort = (sort or "score").strip().lower()
+    for name, value, allowed in (
+        ("sort", norm_sort, _BENCHMARK_OBS_SORTS),
+        ("role", filters.get("role"), _BENCHMARK_ROLES),
+        ("provenance", filters.get("provenance"), _BENCHMARK_PROVENANCES),
+    ):
+        if value and value not in allowed:
+            raise ValueError(
+                f"Invalid {name} {value!r}. Valid values: {', '.join(sorted(allowed))}"
+            )
     identifier = extract_benchmark_identifier(reference)
-    filters = {"task": task.strip(), "metric": metric.strip(), "role": norm_role}
-    params: dict[str, Any] = {"sort": "score", "limit": limit, "offset": offset}
-    params.update({key: value for key, value in filters.items() if value})
+    params: dict[str, Any] = {"sort": norm_sort, "limit": limit, "offset": offset, **filters}
     try:
         payload = await api_payload(f"/api/v1/benchmarks/{path_segment(identifier)}", params=params)
     except LacunaMCPError as exc:
@@ -1118,15 +1217,20 @@ async def _benchmark_resource(
 
     benchmark = payload.get("benchmark") or {}
     cohorts = [cohort for cohort in payload.get("cohorts") or [] if isinstance(cohort, dict)]
-    if filters["metric"]:
-        # The API applies the metric filter to the score list but not to cohorts.
-        wanted = _metric_key(filters["metric"])
-        cohorts = [
-            cohort
-            for cohort in cohorts
-            if wanted in {_metric_key(cohort.get(key)) for key in ("metric_key", "metric_label")}
-        ]
-    cohorts.sort(key=lambda cohort: len(cohort.get("points") or []), reverse=True)
+    all_cohorts = cohorts
+    # The API applies these filters to the score list but not to cohorts.
+    for name, keys in (
+        ("metric", ("metric_key", "metric_label")),
+        ("split", ("split",)),
+        ("regime", ("regime",)),
+    ):
+        if name in filters:
+            wanted = _filter_key(filters[name])
+            cohorts = [
+                cohort for cohort in cohorts if wanted in {_filter_key(cohort.get(k)) for k in keys}
+            ]
+    for group in (all_cohorts, cohorts):
+        group.sort(key=lambda cohort: len(cohort.get("points") or []), reverse=True)
     introducing = payload.get("introducing_paper") or benchmark.get("introducing_paper")
     result: dict[str, Any] = {
         "resource_id": benchmark.get("id"),
@@ -1148,9 +1252,13 @@ async def _benchmark_resource(
             {key: variant.get(key) for key in ("id", "name", "url", "paper_count")}
             for variant in payload.get("variants") or []
         ],
-        "leaderboards": [_leaderboard(cohort, limit) for cohort in cohorts[:_LEADERBOARDS_SHOWN]],
+        "leaderboards": [
+            _leaderboard(cohort, norm_sort, limit) for cohort in cohorts[:_LEADERBOARDS_SHOWN]
+        ],
         "other_leaderboards": [
-            _leaderboard_heading(cohort) for cohort in cohorts[_LEADERBOARDS_SHOWN:]
+            # With no match, list every heading so the caller can correct the filter.
+            _leaderboard_heading(cohort)
+            for cohort in (cohorts[_LEADERBOARDS_SHOWN:] if cohorts else all_cohorts)
         ],
         "scores": payload.get("observations") or {},
     }
@@ -1159,8 +1267,24 @@ async def _benchmark_resource(
     return _filter_embedded_papers(result)
 
 
-def _metric_key(value: Any) -> str:
-    return re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+# Common spellings of the names Lacuna stores, for filtering leaderboards.
+_FILTER_KEY_ALIASES = {
+    "accuracy": "top1accuracy",
+    "zeroshot": "0shot",
+    "oneshot": "1shot",
+    "fiveshot": "5shot",
+    "chainofthought": "cot",
+    "finetuning": "finetuned",
+    "sft": "finetuned",
+    "linearprobing": "linearprobe",
+    "validation": "val",
+    "dev": "val",
+}
+
+
+def _filter_key(value: Any) -> str:
+    key = re.sub(r"[^a-z0-9]+", "", str(value or "").lower())
+    return _FILTER_KEY_ALIASES.get(key, key)
 
 
 async def get_author_papers(
