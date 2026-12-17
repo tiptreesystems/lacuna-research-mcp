@@ -1216,7 +1216,11 @@ async def _resolve_external_resource(raw_ref: str, search_slug: str) -> dict[str
             raise
 
     listing = await api_payload("/api/v1/resources", params={"q": search_slug, "limit": 10})
-    items = [item for item in (listing.get("items") or listing.get("results") or []) if isinstance(item, dict)]
+    items = [
+        item
+        for item in (listing.get("items") or listing.get("results") or [])
+        if isinstance(item, dict)
+    ]
     matched = _match_external_candidate(items, raw_ref, search_slug)
     if matched is not None:
         matched_id = str(matched["id"])
@@ -1306,7 +1310,8 @@ def _annotate_and_filter_points(
             item
             for item in annotated
             if all(
-                w in " ".join(
+                w
+                in " ".join(
                     str(item.get(k) or "")
                     for k in ("method", "model", "title", "setting", "regime")
                 ).lower()

@@ -58,9 +58,7 @@ _PREFIXED_EXTERNAL_REF_RE = re.compile(
     r"([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*)$",
     re.IGNORECASE,
 )
-_LACUNA_RESERVED_PREFIXES = frozenset(
-    {"art_", "wrk_", "aut_", "bmk_", "txn_", "rdr_"}
-)
+_LACUNA_RESERVED_PREFIXES = frozenset({"art_", "wrk_", "aut_", "bmk_", "txn_", "rdr_"})
 
 
 def extract_external_resource_ref(value: str) -> tuple[str, str] | None:
@@ -83,8 +81,20 @@ def extract_external_resource_ref(value: str) -> tuple[str, str] | None:
             if len(parts) >= 3 and parts[0].lower() in {"datasets", "spaces"}:
                 org, name = parts[1], parts[2]
                 prefix = "dataset" if parts[0].lower() == "datasets" else "space"
-                return (f"https://huggingface.co/{parts[0].lower()}/{org}/{name}", f"{org}/{name}") if prefix == "dataset" else (f"https://huggingface.co/spaces/{org}/{name}", f"{org}/{name}")
-            if len(parts) >= 2 and parts[0].lower() not in {"docs", "blog", "papers", "models", "datasets", "spaces", "api"}:
+                return (
+                    (f"https://huggingface.co/{parts[0].lower()}/{org}/{name}", f"{org}/{name}")
+                    if prefix == "dataset"
+                    else (f"https://huggingface.co/spaces/{org}/{name}", f"{org}/{name}")
+                )
+            if len(parts) >= 2 and parts[0].lower() not in {
+                "docs",
+                "blog",
+                "papers",
+                "models",
+                "datasets",
+                "spaces",
+                "api",
+            }:
                 org, name = parts[0], parts[1]
                 return f"https://huggingface.co/{org}/{name}", f"{org}/{name}"
             return None
