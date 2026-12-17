@@ -11,7 +11,7 @@ from lacuna_research_mcp.client import close_http_client, configure_runtime_from
 from lacuna_research_mcp.config import PACKAGE_VERSION, log_level_from_env
 from lacuna_research_mcp.errors import LacunaMCPError
 from lacuna_research_mcp.prompts import PROMPT_FUNCTIONS, PROMPT_TITLES
-from lacuna_research_mcp.tools import TOOL_FUNCTIONS, TOOL_TITLES
+from lacuna_research_mcp.tools import RETIRED_TOOL_FUNCTIONS, TOOL_FUNCTIONS, TOOL_TITLES
 from lacuna_research_mcp.views import (
     CARD_TOOLS,
     CARD_URI,
@@ -45,15 +45,15 @@ SERVER_INSTRUCTIONS = (
     'view="fulltext" reads the paper itself.'
     '\n- Literature on a topic: search_lacuna(search_type="paper"), then '
     "get_paper on the few results that matter."
-    "\n- Empirical benchmarks, leaderboards or SOTA numbers: search_benchmarks "
-    '(or search_lacuna(search_type="benchmark")), then get_benchmark_results '
-    "for protocol-matched cohorts and all papers reporting scores on it. Use "
-    "get_paper_benchmarks for all benchmark scores, grounded training/eval "
-    "compute, citation impact, and reproducibility checks reported for one paper."
+    "\n- Benchmarks, leaderboards or SOTA numbers: get_resource with the "
+    'benchmark\'s name (for example "gsm8k"), or search_lacuna(search_type='
+    '"resource", resource_kind="benchmark") to find one. For every score one '
+    "paper reports, with its compute and reproducibility details, use "
+    'get_paper(view="benchmarks").'
     "\n- Conference schedules & programs (e.g. NeurIPS 2026 across Sydney, "
     "Atlanta, and Paris): search_conference_schedule for talks, tutorials, "
-    "workshops, rooms, local times, and paper poster/oral slots; "
-    "get_conference_program for the chronological schedule by hub and day."
+    'workshops, rooms, local times, and paper poster/oral slots; its "program" '
+    "view gives the chronological schedule by hub and day."
     '\n- Who works on a topic: search_lacuna(search_type="cluster") to find the '
     "research direction, then get_direction for its leading authors. Use "
     "get_author_context for one person and get_author_neighbors for similar "
@@ -147,6 +147,17 @@ def _with_tool_errors(tool_func: Callable[..., Awaitable[Any]]) -> Callable[...,
     return wrapped
 
 
+def _hide_retired_tools(app: Any) -> None:
+    """Leave retired tools out of the tool list; calling them still works."""
+    retired = {tool_func.__name__ for tool_func in RETIRED_TOOL_FUNCTIONS}
+    list_all_tools = app.list_tools
+
+    async def list_tools() -> list[Any]:
+        return [tool for tool in await list_all_tools() if tool.name not in retired]
+
+    app.list_tools = list_tools
+
+
 def create_mcp() -> Any:
     configure_runtime_from_env()
     log_level = log_level_from_env()
@@ -168,6 +179,9 @@ def create_mcp() -> Any:
             annotations=_read_only_tool_annotations(title),
             meta=view_tool_meta(CARD_URI) if tool_func.__name__ in CARD_TOOLS else None,
         )(_with_tool_errors(tool_func))
+    for tool_func in RETIRED_TOOL_FUNCTIONS:
+        app.tool()(_with_tool_errors(tool_func))
+    _hide_retired_tools(app)
     app.resource(
         CARD_URI,
         name="card",

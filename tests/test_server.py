@@ -80,6 +80,9 @@ def test_create_mcp_resolves_runtime_config_and_registers_tools(
 
             return register
 
+        async def list_tools(self) -> list[Any]:
+            return []
+
         def prompt(self, *, title: str | None = None) -> Any:
             return lambda func: func
 
@@ -109,13 +112,18 @@ def test_create_mcp_resolves_runtime_config_and_registers_tools(
     # Default to WARNING so httpx's INFO request-URL logs (with the query
     # string) do not reach stderr during normal operation.
     assert fake_mcp.log_level == "WARNING"
-    assert tuple(inspect.unwrap(tool) for tool in fake_mcp.tools) == tools.TOOL_FUNCTIONS
-    assert len(tools.TOOL_FUNCTIONS) == 18
-    assert fake_mcp.tool_titles == [tools.TOOL_TITLES[f.__name__] for f in tools.TOOL_FUNCTIONS]
+    assert tuple(inspect.unwrap(tool) for tool in fake_mcp.tools) == (
+        tools.TOOL_FUNCTIONS + tools.RETIRED_TOOL_FUNCTIONS
+    )
+    assert len(tools.TOOL_FUNCTIONS) == 14
+    listed_count = len(tools.TOOL_FUNCTIONS)
+    assert fake_mcp.tool_titles[:listed_count] == [
+        tools.TOOL_TITLES[f.__name__] for f in tools.TOOL_FUNCTIONS
+    ]
     # Every read-only GET tool gets non-destructive annotations carrying its title.
-    assert len(fake_mcp.tool_annotations) == len(tools.TOOL_FUNCTIONS)
-    assert [a.title for a in fake_mcp.tool_annotations] == fake_mcp.tool_titles
-    assert all(a.read_only_hint and not a.destructive_hint for a in fake_mcp.tool_annotations)
+    listed_annotations = fake_mcp.tool_annotations[:listed_count]
+    assert [a.title for a in listed_annotations] == fake_mcp.tool_titles[:listed_count]
+    assert all(a.read_only_hint and not a.destructive_hint for a in listed_annotations)
     assert (
         config.RuntimeConfig(
             site_url="https://lacuna.example",
@@ -152,6 +160,9 @@ def test_create_mcp_log_level_env_override(monkeypatch: pytest.MonkeyPatch) -> N
             self, *, title: str | None = None, annotations: Any = None, meta: Any = None
         ) -> Any:
             return lambda func: func
+
+        async def list_tools(self) -> list[Any]:
+            return []
 
         def prompt(self, *, title: str | None = None) -> Any:
             return lambda func: func
