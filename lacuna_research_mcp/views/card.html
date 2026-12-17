@@ -505,6 +505,21 @@
   const directionRows = (items, note) => rows(items, (direction) => direction.title, note);
   const paperCount = (item) => count(item.n_papers ?? item.paper_count ?? item.paper_hits, "paper", "papers");
   const section = (title, list) => ({ title, rows: list });
+  // A benchmark's leaderboard: what was measured, then score, method and paper.
+  const boardTitle = (board) =>
+    [text(board.metric_label), text(board.split), text(board.regime),
+      board.order === "newest_first" ? "newest first" : "best first"].filter(Boolean).join(" · ");
+  const scoreText = (value, unit) =>
+    `${value.toLocaleString("en", { maximumFractionDigits: 4 })}${unit === "%" ? "%" : unit ? ` ${unit}` : ""}`;
+  // Method names come from papers: \textsc{AALC} reads as AALC.
+  const methodName = (score) => text(score.method).replace(/\\[a-zA-Z]+\{([^{}]*)\}/g, "$1");
+  const scoreRows = (board) =>
+    rows(
+      (Array.isArray(board.scores) ? board.scores : []).filter((score) => typeof score?.value === "number"),
+      (score) => `${scoreText(score.value, text(board.unit))}  ${methodName(score) || text(score.title)}`,
+      (score) => [text(score.method) ? text(score.title) : "", score.year].filter(Boolean).join(", "),
+      (score) => score.source_url,
+    );
 
   const articleBlocks = (markdown) => (text(markdown) ? markdownBlocks(markdown) : []);
   // A card for one thing: its name, a line about it, and its long text.
@@ -570,6 +585,17 @@
       return entity(payload, ["Institution", ...size], "", [
         section("Authors", authorRows(payload.authors, paperCount)),
       ], "Show more");
+    }
+    if (payload.kind === "benchmark" && named) {
+      const boards = Array.isArray(payload.leaderboards) ? payload.leaderboards : [];
+      const task = text(payload.facets?.task).replace(/-/g, " ");
+      return {
+        ...entity(payload, ["Benchmark", label(task), count(payload.metrics?.papers, "paper", "papers")], "", [
+          ...boards.map((board) => section(boardTitle(board), scoreRows(board))),
+          section("Introduced in", paperRows(payload.publications)),
+        ], "Show more"),
+        summary: boards.length ? "Scores as papers report them. Setups can differ between papers." : "",
+      };
     }
     if (text(payload.provider) && text(payload.kind) && named) {
       const facets = payload.facets && typeof payload.facets === "object" ? payload.facets : {};
