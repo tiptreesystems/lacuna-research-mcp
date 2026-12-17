@@ -1665,6 +1665,32 @@ def _normalize_schedule_venue_year(venue: str, year: int) -> tuple[str, int]:
     return venue_key, resolved_year
 
 
+def _program_page(payload: dict[str, Any], *, limit: int, offset: int) -> dict[str, Any]:
+    """Keep one page of a program's events, in order, without the hubs and days it leaves empty."""
+    if not isinstance(payload.get("program"), list):
+        return payload
+    position = 0
+    hubs = []
+    for hub in payload["program"]:
+        days = []
+        for day in hub.get("days") or []:
+            events = day.get("events") or []
+            kept = events[max(0, offset - position) : max(0, offset + limit - position)]
+            position += len(events)
+            if kept:
+                days.append({**day, "events": kept})
+        if days:
+            hubs.append({**hub, "days": days})
+    end = offset + limit
+    return {
+        **payload,
+        "program": hubs,
+        "total_events": position,
+        "offset": offset,
+        "next_offset": end if end < position else None,
+    }
+
+
 async def search_conference_schedule(
     venue: str = "neurips",
     year: int = 2026,
@@ -1686,17 +1712,16 @@ async def search_conference_schedule(
     poster numbers (e.g. '#S1717') or oral slots. Use `session` to filter to
     an exact poster/oral session name and `offset` with `limit` to paginate.
 
-    view="program" returns the whole program in time order, grouped by hub and
-    day, without individual papers. Narrow it with `hub` and `day`;
-    include_breaks=True adds breaks. The other filters apply only to the
-    default "search" view.
+    view="program" returns the program in time order, grouped by hub and day,
+    without individual papers: `limit` events a page, continued at `next_offset`.
+    Narrow it with `hub` and `day`; include_breaks=True adds breaks. The other
+    filters apply only to the default "search" view.
     """
     if view == "program":
         ignored = {
             "query": query.strip(),
             "event_type": event_type.strip(),
             "session": session.strip(),
-            "offset": offset,
         }
         unsupported = [name for name, value in ignored.items() if value]
         if unsupported:
@@ -1704,8 +1729,11 @@ async def search_conference_schedule(
                 f"{', '.join(unsupported)} not supported with view='program'; "
                 "use the default view to search the schedule."
             )
-        return await get_conference_program(
+        payload = await get_conference_program(
             venue=venue, year=year, hub=hub, day=day, include_breaks=include_breaks
+        )
+        return _program_page(
+            payload, limit=max(1, min(200, int(limit))), offset=max(0, int(offset))
         )
     venue_key, resolved_year = _normalize_schedule_venue_year(venue, int(year))
     params: dict[str, Any] = {
