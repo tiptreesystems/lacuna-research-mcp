@@ -322,8 +322,7 @@ async def test_mcp_resource_search_over_http(monkeypatch):
 @pytest.mark.parametrize(
     "value",
     [
-        "microsoft/LoRA",
-        "https://github.com/microsoft/LoRA",
+        "https://example.com/microsoft/LoRA",
         "/resource/microsoft-lora",
         "art_bad/path",
         "art_",
@@ -340,6 +339,116 @@ async def test_invalid_resource_inputs_give_recovery_without_request(monkeypatch
     assert "/resource/<slug>/art_..." in message
     assert 'search_type="resource"' in message
     assert "context_url" in message
+
+
+@pytest.mark.parametrize(
+    ("raw_input", "expected_ref"),
+    [
+        ("nvidia/OpenMathReasoning", "nvidia/OpenMathReasoning"),
+        ("dataset:nvidia/OpenMathReasoning", "dataset:nvidia/OpenMathReasoning"),
+        (
+            "https://huggingface.co/datasets/nvidia/OpenMathReasoning/tree/main",
+            "https://huggingface.co/datasets/nvidia/OpenMathReasoning",
+        ),
+        (
+            "https://github.com/linkedin/Liger-Kernel.git",
+            "https://github.com/linkedin/Liger-Kernel",
+        ),
+    ],
+)
+async def test_get_resource_resolves_external_slug_and_url(monkeypatch, raw_input, expected_ref):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append((path, params))
+        assert path == "/api/v1/resources/resolve"
+        assert params == {"ref": expected_ref}
+        return {"id": "art_resolved", "title": "resolved-resource"}
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_resource(raw_input)
+    assert result["resource_id"] == "art_resolved"
+    assert len(calls) == 1
+
+
+async def test_get_resource_external_ref_falls_back_to_resource_search(monkeypatch):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append((path, params))
+        if path == "/api/v1/resources/resolve":
+            raise LacunaMCPError("Not found", status_code=404)
+        if path == "/api/v1/resources":
+            return {
+                "items": [
+                    {
+                        "id": "art_ds_1",
+                        "kind": "dataset",
+                        "provider": "huggingface",
+                        "provider_key": "dataset:open-thoughts/openthoughts3-1.2m",
+                        "title": "open-thoughts/OpenThoughts3-1.2M",
+                        "url": "https://huggingface.co/datasets/open-thoughts/OpenThoughts3-1.2M",
+                    }
+                ]
+            }
+        if path == "/api/v1/resources/art_ds_1":
+            return {"id": "art_ds_1", "title": "open-thoughts/OpenThoughts3-1.2M"}
+        raise AssertionError(f"Unexpected path {path}")
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_resource(
+        "https://huggingface.co/datasets/open-thoughts/OpenThoughts3-1.2M"
+    )
+    assert result["resource_id"] == "art_ds_1"
+    assert [c[0] for c in calls] == [
+        "/api/v1/resources/resolve",
+        "/api/v1/resources",
+        "/api/v1/resources/art_ds_1",
+    ]
+
+
+async def test_benchmark_resource_filters_scale_and_tool_assisted(monkeypatch):
+    async def api_payload(path, *, params=None):
+        return {
+            "benchmark": {"id": "bmk_aime25", "name": "AIME 2025", "paper_count": 2},
+            "cohorts": [
+                {
+                    "task": "math",
+                    "metric_key": "accuracy",
+                    "higher_is_better": True,
+                    "split": "test",
+                    "points": [
+                        {
+                            "method": "K2-Horizon-7B + Magenta",
+                            "title": "Closing the Loop with Lean Verification",
+                            "value": 100.0,
+                        },
+                        {
+                            "method": "DeepSeek-R1-671B",
+                            "title": "DeepSeek-R1",
+                            "value": 79.8,
+                        },
+                        {
+                            "method": "Qwen3-4B",
+                            "title": "Qwen3 Technical Report",
+                            "value": 53.3,
+                        },
+                    ],
+                }
+            ],
+            "observations": {"items": []},
+        }
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_resource(
+        "aime-2025",
+        max_params_b=8.0,
+        exclude_tool_assisted=True,
+    )
+    scores = result["leaderboards"][0]["scores"]
+    assert len(scores) == 1
+    assert scores[0]["method"] == "Qwen3-4B"
+    assert scores[0]["inferred_params_b"] == 4.0
 
 
 @pytest.mark.parametrize("status", [404, 403])

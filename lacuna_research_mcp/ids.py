@@ -52,6 +52,82 @@ def extract_paper_id(value: str) -> str:
     return value
 
 
+_EXTERNAL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_PREFIXED_EXTERNAL_REF_RE = re.compile(
+    r"^(dataset|model|codebase|software|demo|github|huggingface|hf):"
+    r"([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*)$",
+    re.IGNORECASE,
+)
+_LACUNA_RESERVED_PREFIXES = frozenset({"art_", "wrk_", "aut_", "bmk_", "txn_", "rdr_"})
+
+
+def extract_external_resource_ref(value: str) -> tuple[str, str] | None:
+    """Return ``(canonical_ref, search_slug)`` for an external HF/GitHub/Zenodo URL,
+    prefixed provider key (``dataset:org/name``), or bare ``owner/repo`` slug.
+
+    Returns ``None`` for Lacuna internal IDs/URLs or unrecognized strings.
+    """
+    raw = value.strip()
+    if not raw or raw.startswith("/"):
+        return None
+
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        host = parsed.netloc.lower()
+        if host.startswith("www."):
+            host = host[4:]
+        parts = [unquote(p) for p in parsed.path.strip("/").split("/") if p]
+        if host in {"huggingface.co", "hf.co"}:
+            if len(parts) >= 3 and parts[0].lower() in {"datasets", "spaces"}:
+                org, name = parts[1], parts[2]
+                prefix = "dataset" if parts[0].lower() == "datasets" else "space"
+                return (
+                    (f"https://huggingface.co/{parts[0].lower()}/{org}/{name}", f"{org}/{name}")
+                    if prefix == "dataset"
+                    else (f"https://huggingface.co/spaces/{org}/{name}", f"{org}/{name}")
+                )
+            if len(parts) >= 2 and parts[0].lower() not in {
+                "docs",
+                "blog",
+                "papers",
+                "models",
+                "datasets",
+                "spaces",
+                "api",
+            }:
+                org, name = parts[0], parts[1]
+                return f"https://huggingface.co/{org}/{name}", f"{org}/{name}"
+            return None
+        if host == "github.com":
+            if len(parts) >= 2:
+                org, name = parts[0], parts[1].removesuffix(".git")
+                if org and name:
+                    return f"https://github.com/{org}/{name}", f"{org}/{name}"
+            return None
+        if host == "zenodo.org" and len(parts) >= 2 and parts[0].lower() in {"record", "records"}:
+            rec_id = parts[1]
+            if rec_id.isdigit():
+                return f"https://zenodo.org/records/{rec_id}", f"zenodo:{rec_id}"
+            return None
+        return None
+
+    if "://" in raw:
+        return None
+
+    prefixed = _PREFIXED_EXTERNAL_REF_RE.fullmatch(raw)
+    if prefixed:
+        kind_prefix, slug = prefixed.group(1).lower(), prefixed.group(2)
+        return f"{kind_prefix}:{slug}", slug
+
+    if _EXTERNAL_SLUG_RE.fullmatch(raw):
+        owner = raw.split("/", 1)[0].lower()
+        if any(owner.startswith(prefix) for prefix in _LACUNA_RESERVED_PREFIXES):
+            return None
+        return raw, raw
+
+    return None
+
+
 def extract_resource_id(value: str) -> str:
     """Return a resource artifact ID from a bare ID or a /resource/<slug>/<id> URL."""
     value = value.strip()
@@ -64,8 +140,8 @@ def extract_resource_id(value: str) -> str:
     elif re.fullmatch(r"art_[A-Za-z0-9_-]+", value):
         return value
     raise ValueError(
-        f"Invalid resource id or URL: {value!r}. Expected a resource ID (art_...) "
-        "or a Lacuna /resource/<slug>/art_... URL. "
+        f"Invalid resource id or URL: {value!r}. Expected a resource ID (art_...), "
+        "a Lacuna /resource/<slug>/art_... URL, an owner/repo slug, or a Hugging Face / GitHub URL. "
         f"{RESOURCE_LOOKUP_HINT}"
     )
 
