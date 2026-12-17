@@ -22,6 +22,7 @@ from lacuna_research_mcp.ids import (
     external_paper_identifier,
     extract_benchmark_identifier,
     extract_cluster_id,
+    extract_external_resource_ref,
     extract_hypothesis_id,
     extract_paper_id,
     extract_resource_id,
@@ -1089,14 +1090,18 @@ async def get_resource(
     sort: str = "score",
     limit: int = 10,
     offset: int = 0,
+    max_params_b: float | None = None,
+    exclude_tool_assisted: bool = False,
 ) -> dict[str, Any]:
     """Fetch a Lacuna research resource: a code repository, dataset, model, demo,
     or benchmark.
 
-    Accepts a resource ID (art_...) or Lacuna /resource/... URL. For a benchmark,
-    pass its ID (bmk_...), its Lacuna /benchmark/... URL, or just its name
-    ("gsm8k", "IN-1K", "MS-COCO"). An unknown benchmark name returns
-    `found: false` with the closest matches.
+    Accepts a resource ID (art_...), a Lacuna /resource/... URL, a direct
+    owner/repo slug ("nvidia/OpenMathReasoning", "linkedin/Liger-Kernel"),
+    a prefixed provider key ("dataset:org/name"), or a Hugging Face / GitHub URL.
+    For a benchmark, pass its ID (bmk_...), its Lacuna /benchmark/... URL, or
+    just its name ("gsm8k", "IN-1K", "MS-COCO"). An unknown benchmark name
+    returns `found: false` with the closest matches.
 
     Repositories, datasets, models and demos return the external url, a summary,
     facets (tasks, modalities, size, license, access), provider metrics, a
@@ -1119,9 +1124,13 @@ async def get_resource(
     - `resources`: the datasets and repositories for the benchmark, and
       `publications`: the paper that introduced it.
 
-    task, metric, split ("test") and regime ("0-shot", "cot") narrow both lists;
+    task, metric, split ("test"), regime ("0-shot", "cot"), `max_params_b`
+    (upper bound on inferred model size in billions, e.g. 8.0), and
+    `exclude_tool_assisted` (drop external theorem-prover / code-interpreter /
+    multi-sample pass@k>1 entries) narrow benchmark leaderboards and scores;
     sort="year" puts the newest scores first instead of the best. All arguments
-    after the first apply only to benchmarks. Pass any paper_id to get_paper; its "benchmarks" view has all of one paper's scores.
+    after the first apply only to benchmarks. Pass any paper_id to get_paper;
+    its "benchmarks" view has all of one paper's scores.
     """
     if is_benchmark_reference(resource_id_or_url):
         return await _benchmark_resource(
@@ -1138,7 +1147,13 @@ async def get_resource(
             sort=sort,
             limit=limit,
             offset=offset,
+            max_params_b=max_params_b,
+            exclude_tool_assisted=exclude_tool_assisted,
         )
+    external_ref = extract_external_resource_ref(resource_id_or_url)
+    if external_ref is not None:
+        return await _resolve_external_resource(external_ref[0], external_ref[1])
+
     resource_id = extract_resource_id(resource_id_or_url)
     try:
         payload = await api_payload(f"/api/v1/resources/{path_segment(resource_id)}")
@@ -1154,9 +1169,153 @@ async def get_resource(
     return payload
 
 
+def _match_external_candidate(
+    items: list[dict[str, Any]], raw_ref: str, search_slug: str
+) -> dict[str, Any] | None:
+    ref_low = raw_ref.strip().lower().rstrip("/")
+    slug_low = search_slug.strip().lower().rstrip("/")
+    want_dataset = "/datasets/" in ref_low or ref_low.startswith("dataset:")
+    want_github = "github.com/" in ref_low or ref_low.startswith("github:")
+
+    def _score_item(item: dict[str, Any]) -> tuple[int, int, int] | None:
+        url = str(item.get("url") or item.get("canonical_url") or "").strip().lower().rstrip("/")
+        pkey = str(item.get("provider_key") or "").strip().lower()
+        pkey_bare = pkey.split(":", 1)[1] if ":" in pkey else pkey
+        title = str(item.get("title") or "").strip().lower()
+        kind = str(item.get("kind") or item.get("resource_kind") or "").strip().lower()
+        provider = str(item.get("provider") or "").strip().lower()
+        if not (url == ref_low or pkey == ref_low or pkey_bare == slug_low or title == slug_low):
+            return None
+        kind_bonus = 0
+        if (want_dataset and kind == "dataset") or (want_github and provider == "github"):
+            kind_bonus = 2
+        elif url == ref_low or pkey == ref_low:
+            kind_bonus = 1
+        pop = int(item.get("stars") or 0) * 10 + int(item.get("downloads") or 0)
+        return (kind_bonus, int(item.get("linked_paper_count") or 0), pop)
+
+    best: tuple[tuple[int, int, int], dict[str, Any]] | None = None
+    for item in items:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        score = _score_item(item)
+        if score is not None and (best is None or score > best[0]):
+            best = (score, item)
+    return best[1] if best is not None else None
+
+
+async def _resolve_external_resource(raw_ref: str, search_slug: str) -> dict[str, Any]:
+    try:
+        payload = await api_payload("/api/v1/resources/resolve", params={"ref": raw_ref})
+        resolved_id = payload.get("id") or payload.get("resource_id")
+        if resolved_id:
+            payload["resource_id"] = resolved_id
+        return payload
+    except LacunaMCPError as exc:
+        if exc.status_code != 404:
+            raise
+
+    listing = await api_payload("/api/v1/resources", params={"q": search_slug, "limit": 10})
+    items = [item for item in (listing.get("items") or listing.get("results") or []) if isinstance(item, dict)]
+    matched = _match_external_candidate(items, raw_ref, search_slug)
+    if matched is not None:
+        matched_id = str(matched["id"])
+        payload = await api_payload(f"/api/v1/resources/{path_segment(matched_id)}")
+        payload["resource_id"] = matched_id
+        return payload
+
+    candidates = [
+        f"{item.get('title')} ({item.get('kind') or item.get('resource_kind') or 'resource'}, {item.get('id')})"
+        for item in items[:3]
+        if item.get("id") and item.get("title")
+    ]
+    hint = f" Closest matches: {', '.join(candidates)}." if candidates else ""
+    raise LacunaMCPError(
+        f"Resource {raw_ref!r} was not found.{hint} {RESOURCE_LOOKUP_HINT}",
+        status_code=404,
+    )
+
+
 # A popular benchmark has dozens of leaderboards with hundreds of papers each;
 # GSM8K alone is over 600 KB. Only the largest few are returned in full.
 _LEADERBOARDS_SHOWN = 5
+
+_PARAM_SCALE_RE = re.compile(
+    r"(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)\s*([bm])(?=\b|[-_/+)]|$)(?!\s*(?:tokens?|tok\b|bytes?|samples?|rows?|examples?|steps?|iters?|epochs?|params?\s+dataset))",
+    re.IGNORECASE,
+)
+_TOOL_ASSISTED_RE = re.compile(
+    r"\b(?:lean\s*4?|isabelle|coq|hol\s*light|prover|theorem\s+prover|formal\s+verif|"
+    r"code[\s_-]*interpreter|tool[\s_-]*integrated|tool[\s_-]*assisted|\btir\b|python\s+exec|"
+    r"mcts|tree[\s_-]*search|best[\s_-]*of[\s_-]*\d+|maj@(?:[2-9]|\d{2,})|pass@(?:[2-9]|\d{2,})|"
+    r"cons@(?:[2-9]|\d{2,})|self[\s_-]*consistency|multi[\s_-]*agent)\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_params_b(text: str) -> float | None:
+    """Infer total model parameter scale in billions from a model/method string."""
+    if not text:
+        return None
+    matches: list[float] = []
+    for match in _PARAM_SCALE_RE.finditer(text):
+        num = float(match.group(1))
+        unit = match.group(2).lower()
+        val_b = num if unit == "b" else num / 1000.0
+        if 0.01 <= val_b <= 5000.0:
+            matches.append(val_b)
+    if not matches:
+        return None
+    return max(matches)
+
+
+def _is_tool_or_search_assisted(point: dict[str, Any]) -> bool:
+    haystack = " ".join(
+        str(point.get(k) or "")
+        for k in ("method", "model", "regime", "setting", "title", "source_quote")
+    )
+    return bool(_TOOL_ASSISTED_RE.search(haystack))
+
+
+def _annotate_and_filter_points(
+    points: list[dict[str, Any]],
+    *,
+    query: str = "",
+    max_params_b: float | None = None,
+    exclude_tool_assisted: bool = False,
+) -> list[dict[str, Any]]:
+    query_words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) >= 2]
+    annotated: list[dict[str, Any]] = []
+    for point in points:
+        item = dict(point)
+        params_b = _infer_params_b(
+            " ".join(str(item.get(k) or "") for k in ("method", "model", "setting"))
+        )
+        if params_b is not None:
+            item["inferred_params_b"] = round(params_b, 3)
+        tool_assisted = _is_tool_or_search_assisted(item)
+        if tool_assisted:
+            item["tool_or_search_assisted"] = True
+        if max_params_b is not None and (params_b is None or params_b > max_params_b):
+            continue
+        if exclude_tool_assisted and tool_assisted:
+            continue
+        annotated.append(item)
+    if query_words:
+        matched = [
+            item
+            for item in annotated
+            if all(
+                w in " ".join(
+                    str(item.get(k) or "")
+                    for k in ("method", "model", "title", "setting", "regime")
+                ).lower()
+                for w in query_words
+            )
+        ]
+        if matched:
+            return matched
+    return annotated
 
 
 def _leaderboard_heading(cohort: dict[str, Any]) -> dict[str, Any]:
@@ -1166,9 +1325,23 @@ def _leaderboard_heading(cohort: dict[str, Any]) -> dict[str, Any]:
     return heading
 
 
-def _leaderboard(cohort: dict[str, Any], sort: str, limit: int) -> dict[str, Any]:
+def _leaderboard(
+    cohort: dict[str, Any],
+    sort: str,
+    limit: int,
+    *,
+    query: str = "",
+    max_params_b: float | None = None,
+    exclude_tool_assisted: bool = False,
+) -> dict[str, Any]:
     points = [point for point in cohort.get("points") or [] if isinstance(point, dict)]
     scored = [point for point in points if isinstance(point.get("value"), int | float)]
+    scored = _annotate_and_filter_points(
+        scored,
+        query=query,
+        max_params_b=max_params_b,
+        exclude_tool_assisted=exclude_tool_assisted,
+    )
     # Without a known direction there is no "best"; keep the newest scores.
     if sort == "score" and isinstance(cohort.get("higher_is_better"), bool):
         order = "best_first"
@@ -1177,15 +1350,26 @@ def _leaderboard(cohort: dict[str, Any], sort: str, limit: int) -> dict[str, Any
         order = "newest_first"
         scored.sort(key=lambda point: str(point.get("published_date") or ""), reverse=True)
     result = _leaderboard_heading(cohort)
+    if max_params_b is not None or exclude_tool_assisted or query:
+        result["scores_matching_filter"] = len(scored)
     if cohort.get("protocol_note"):
         result["protocol_note"] = cohort["protocol_note"]
     return {**result, "order": order, "scores": scored[:limit]}
 
 
 async def _benchmark_resource(
-    reference: str, *, filters: dict[str, str], sort: str, limit: int, offset: int
+    reference: str,
+    *,
+    filters: dict[str, str],
+    sort: str,
+    limit: int,
+    offset: int,
+    max_params_b: float | None = None,
+    exclude_tool_assisted: bool = False,
 ) -> dict[str, Any]:
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
+    if max_params_b is not None and max_params_b <= 0:
+        raise ValueError(f"max_params_b must be positive, got {max_params_b!r}")
     filters = {key: value.strip() for key, value in filters.items() if value.strip()}
     norm_sort = (sort or "score").strip().lower()
     for name, value, allowed in (
@@ -1232,6 +1416,18 @@ async def _benchmark_resource(
     for group in (all_cohorts, cohorts):
         group.sort(key=lambda cohort: len(cohort.get("points") or []), reverse=True)
     introducing = payload.get("introducing_paper") or benchmark.get("introducing_paper")
+    observations = payload.get("observations") or {}
+    if (
+        isinstance(observations, dict)
+        and isinstance(observations.get("items"), list)
+        and (max_params_b is not None or exclude_tool_assisted)
+    ):
+        filtered_obs = _annotate_and_filter_points(
+            [p for p in observations["items"] if isinstance(p, dict)],
+            max_params_b=max_params_b,
+            exclude_tool_assisted=exclude_tool_assisted,
+        )
+        observations = {**observations, "items": filtered_obs}
     result: dict[str, Any] = {
         "resource_id": benchmark.get("id"),
         "kind": "benchmark",
@@ -1253,14 +1449,22 @@ async def _benchmark_resource(
             for variant in payload.get("variants") or []
         ],
         "leaderboards": [
-            _leaderboard(cohort, norm_sort, limit) for cohort in cohorts[:_LEADERBOARDS_SHOWN]
+            _leaderboard(
+                cohort,
+                norm_sort,
+                limit,
+                query=filters.get("q", ""),
+                max_params_b=max_params_b,
+                exclude_tool_assisted=exclude_tool_assisted,
+            )
+            for cohort in cohorts[:_LEADERBOARDS_SHOWN]
         ],
         "other_leaderboards": [
             # With no match, list every heading so the caller can correct the filter.
             _leaderboard_heading(cohort)
             for cohort in (cohorts[_LEADERBOARDS_SHOWN:] if cohorts else all_cohorts)
         ],
-        "scores": payload.get("observations") or {},
+        "scores": observations,
     }
     if payload.get("reproducible_baseline"):
         result["reproducible_baseline"] = payload["reproducible_baseline"]
