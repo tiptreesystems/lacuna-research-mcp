@@ -88,10 +88,8 @@ _RANKING_PROFILE_UNSUPPORTED_TYPES: dict[str, tuple[frozenset[str], str]] = {
         "author, institution, and benchmark records have no paper title or abstract fields",
     ),
     "semantic": (
-        frozenset(
-            {"author", "institution", "cluster", "hypothesis", "venue", "resource", "benchmark"}
-        ),
-        "only papers have semantic embeddings",
+        frozenset({"author", "institution", "cluster", "hypothesis", "venue", "benchmark"}),
+        "only papers and resources have semantic embeddings",
     ),
 }
 
@@ -239,6 +237,15 @@ _DIRECTION_VIEW_ROUTES: dict[str, str] = {
     "full": "/api/v1/clusters/{cluster_id}",
 }
 
+_RESOURCE_VIEW_ROUTES: dict[str, str] = {
+    "context": "/api/v1/resources/{resource_id}/context",
+    "readme": "/api/v1/resources/{resource_id}/readme",
+    "tree": "/api/v1/resources/{resource_id}/tree",
+    "search": "/api/v1/resources/{resource_id}/search",
+    "file": "/api/v1/resources/{resource_id}/file",
+    "full": "/api/v1/resources/{resource_id}",
+}
+
 # Context tools whose server `context` route accepts a compact/complete `view`
 # query param. The MCP-facing value "context" maps to the server's compact shape;
 # "full" maps to the server's complete shape on the same route.
@@ -281,6 +288,10 @@ PaperView = Annotated[
     _CompactAsContext,
 ]
 DirectionView = Annotated[Literal["context", "full"], _CompactAsContext]
+ResourceView = Annotated[
+    Literal["context", "readme", "tree", "search", "file", "full"],
+    _CompactAsContext,
+]
 HypothesisView = Annotated[Literal["context", "full"], _CompactAsContext]
 ContextView = Annotated[Literal["context", "full"], _CompactAsContext]
 DirectionPapersView = Literal["compact", "full"]
@@ -1092,45 +1103,44 @@ async def get_resource(
     offset: int = 0,
     max_params_b: float | None = None,
     exclude_tool_assisted: bool = False,
+    view: ResourceView = "context",
+    path: str = "",
+    max_chars: int | None = None,
 ) -> dict[str, Any]:
     """Fetch a Lacuna research resource: a code repository, dataset, model, demo,
     or benchmark.
 
     Accepts a resource ID (art_...), a Lacuna /resource/... URL, a direct
-    owner/repo slug ("nvidia/OpenMathReasoning", "linkedin/Liger-Kernel"),
+    owner/repo slug ("NVIDIA/cutlass", "nvidia/OpenMathReasoning"),
     a prefixed provider key ("dataset:org/name"), or a Hugging Face / GitHub URL.
     For a benchmark, pass its ID (bmk_...), its Lacuna /benchmark/... URL, or
     just its name ("gsm8k", "IN-1K", "MS-COCO"). An unknown benchmark name
     returns `found: false` with the closest matches.
 
-    Repositories, datasets, models and demos return the external url, a summary,
-    facets (tasks, modalities, size, license, access), provider metrics, a
-    README/card excerpt, `publications` (linked papers with paper_id, title,
-    venue, year, and relationship such as dataset_for or code_for), related
-    research directions, other resources mentioned by this one, and the
-    `benchmarks` that use it.
+    For repositories, datasets, models and demos, `view` selects the response
+    shape (matching `get_paper`):
+    - "context" (default): compact agent-oriented brief with deduplicated
+      overview, preserved README quickstart code blocks, stratified `repo_map`
+      and polyglot API symbols (or `dataset_profile` / model `config.json`),
+      linked `publications`, and `benchmarks`. Pass `query` to also include
+      top `limit` intra-resource file/symbol matches.
+    - "readme": full unstripped Markdown README / card with code blocks
+      preserved, paged with `offset` and `max_chars` (default 20,000).
+    - "tree": browse the repository's directory/file tree (`path` for a subtree
+      prefix, `query` for filename/path filtering, `limit`/`offset` for paging).
+    - "search": search inside this resource across its indexed file paths,
+      multi-language API declarations/headers, docs, and examples (requires
+      `query`; optional `path` prefix, `limit`, `offset`).
+    - "file": read a specific text/code/header/example file at the resource's
+      pinned commit revision (requires `path`; paged with `offset`/`max_chars`).
+    - "full": raw upstream resource record (legacy shape).
 
-    Benchmarks (kind "benchmark") return the scores papers report on them. Use
-    this for SOTA, leaderboard and "how do methods compare on X" questions:
-    - `leaderboards`: scores measured the same way (task, metric, split, regime),
-      best first, `limit` papers each, with method, setting and a source quote.
-      The largest ones are returned; `other_leaderboards` lists the rest so you
-      can ask again with their task, metric, split and regime. Compare scores
-      only within one leaderboard.
-    - `scores`: every reported score, including quoted baselines and ablations,
-      paged with limit and offset. Three filters apply only here: `role`
-      (proposed, baseline, ablation, unclear), `provenance` (measured, quoted,
-      unclear) and `query` (words in the method, model or paper title).
-    - `resources`: the datasets and repositories for the benchmark, and
-      `publications`: the paper that introduced it.
-
-    task, metric, split ("test"), regime ("0-shot", "cot"), `max_params_b`
-    (upper bound on inferred model size in billions, e.g. 8.0), and
-    `exclude_tool_assisted` (drop external theorem-prover / code-interpreter /
-    multi-sample pass@k>1 entries) narrow benchmark leaderboards and scores;
-    sort="year" puts the newest scores first instead of the best. All arguments
-    after the first apply only to benchmarks. Pass any paper_id to get_paper;
-    its "benchmarks" view has all of one paper's scores.
+    Benchmarks (kind "benchmark") return the scores papers report on them:
+    - `leaderboards`, `scores`, `resources`, and `publications`.
+    - `task`, `metric`, `split`, `regime`, `role`, `provenance`, `query`,
+      `sort="year"`, `max_params_b`, and `exclude_tool_assisted` filter
+      benchmark leaderboards and scores. Pass any paper_id to get_paper;
+      its "benchmarks" view has all of one paper's scores.
     """
     if is_benchmark_reference(resource_id_or_url):
         return await _benchmark_resource(
@@ -1150,15 +1160,90 @@ async def get_resource(
             max_params_b=max_params_b,
             exclude_tool_assisted=exclude_tool_assisted,
         )
+
+    normalized_view = _normalize_view(view, _RESOURCE_VIEW_ROUTES)
+    if offset < 0:
+        raise ValueError("offset must be greater than or equal to 0")
+    if max_chars is not None and max_chars < 1:
+        raise ValueError("max_chars must be greater than or equal to 1")
+    clean_query = str(query or "").strip()
+    clean_path = str(path or "").strip()
+    if normalized_view == "search" and not clean_query:
+        raise ValueError("query is required when view='search'.")
+    if normalized_view == "file" and not clean_path:
+        raise ValueError("path is required when view='file'.")
+
     external_ref = extract_external_resource_ref(resource_id_or_url)
     if external_ref is not None:
-        return await _resolve_external_resource(external_ref[0], external_ref[1])
+        return await _resolve_external_resource(
+            external_ref[0],
+            external_ref[1],
+            view=normalized_view,
+            path=clean_path,
+            query=clean_query,
+            limit=limit,
+            offset=offset,
+            max_chars=max_chars,
+        )
 
     resource_id = extract_resource_id(resource_id_or_url)
+    return await _fetch_resource_view(
+        resource_id,
+        view=normalized_view,
+        path=clean_path,
+        query=clean_query,
+        limit=limit,
+        offset=offset,
+        max_chars=max_chars,
+    )
+
+
+async def _fetch_resource_view(
+    resource_id: str,
+    *,
+    view: str,
+    path: str = "",
+    query: str = "",
+    limit: int = 10,
+    offset: int = 0,
+    max_chars: int | None = None,
+) -> dict[str, Any]:
+    route = _RESOURCE_VIEW_ROUTES[view].format(resource_id=path_segment(resource_id))
+    params: dict[str, Any] | None = None
+    if view == "context":
+        if query:
+            params = {"q": query, "limit": max(1, min(limit, 50))}
+    elif view == "readme":
+        params = {"offset": offset}
+        if max_chars is not None:
+            params["max_chars"] = max_chars
+    elif view == "tree":
+        params = {"limit": max(1, min(limit, 500)), "offset": offset}
+        if path:
+            params["path"] = path
+        if query:
+            params["q"] = query
+    elif view == "search":
+        params = {"q": query, "limit": max(1, min(limit, 50)), "offset": offset}
+        if path:
+            params["path"] = path
+    elif view == "file":
+        params = {"path": path, "offset": offset}
+        if max_chars is not None:
+            params["max_chars"] = max_chars
+
     try:
-        payload = await api_payload(f"/api/v1/resources/{path_segment(resource_id)}")
+        payload = await api_payload(route, params=params)
     except LacunaMCPError as exc:
-        if exc.status_code != 404:
+        if (
+            view == "context"
+            and exc.status_code == 404
+            and (exc.detail or "").strip() == "Not Found"
+        ):
+            payload = await api_payload(f"/api/v1/resources/{path_segment(resource_id)}")
+            payload["resource_id"] = resource_id
+            return payload
+        if exc.status_code != 404 or view == "file":
             raise
         raise LacunaMCPError(
             f"Resource {resource_id!r} was not found. If this is a paper ID, use get_paper. "
@@ -1204,16 +1289,40 @@ def _match_external_candidate(
     return best[1] if best is not None else None
 
 
-async def _resolve_external_resource(raw_ref: str, search_slug: str) -> dict[str, Any]:
+async def _resolve_external_resource(
+    raw_ref: str,
+    search_slug: str,
+    *,
+    view: str = "context",
+    path: str = "",
+    query: str = "",
+    limit: int = 10,
+    offset: int = 0,
+    max_chars: int | None = None,
+) -> dict[str, Any]:
+    resolved_id: str | None = None
     try:
         payload = await api_payload("/api/v1/resources/resolve", params={"ref": raw_ref})
-        resolved_id = payload.get("id") or payload.get("resource_id")
-        if resolved_id:
-            payload["resource_id"] = resolved_id
-        return payload
+        rid = payload.get("id") or payload.get("resource_id")
+        if rid:
+            resolved_id = str(rid)
+            if view == "full":
+                payload["resource_id"] = resolved_id
+                return payload
     except LacunaMCPError as exc:
         if exc.status_code != 404:
             raise
+
+    if resolved_id is not None:
+        return await _fetch_resource_view(
+            resolved_id,
+            view=view,
+            path=path,
+            query=query,
+            limit=limit,
+            offset=offset,
+            max_chars=max_chars,
+        )
 
     listing = await api_payload("/api/v1/resources", params={"q": search_slug, "limit": 10})
     items = [
@@ -1224,9 +1333,15 @@ async def _resolve_external_resource(raw_ref: str, search_slug: str) -> dict[str
     matched = _match_external_candidate(items, raw_ref, search_slug)
     if matched is not None:
         matched_id = str(matched["id"])
-        payload = await api_payload(f"/api/v1/resources/{path_segment(matched_id)}")
-        payload["resource_id"] = matched_id
-        return payload
+        return await _fetch_resource_view(
+            matched_id,
+            view=view,
+            path=path,
+            query=query,
+            limit=limit,
+            offset=offset,
+            max_chars=max_chars,
+        )
 
     candidates = [
         f"{item.get('title')} ({item.get('kind') or item.get('resource_kind') or 'resource'}, {item.get('id')})"

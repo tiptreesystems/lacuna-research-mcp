@@ -49,7 +49,7 @@ async def test_isolated_views_unchanged(monkeypatch, view):
 @pytest.mark.parametrize("view", ["context", "full"])
 async def test_mcp_resource_defaults_and_call(monkeypatch: pytest.MonkeyPatch, view: str) -> None:
     async def api_payload(path, *, params=None):
-        if path == "/api/v1/resources/art_code":
+        if path in {"/api/v1/resources/art_code/context", "/api/v1/resources/art_code"}:
             return {"id": "art_code", "title": "Example code"}
         assert params["include_resources"] is True
         return {"resources": [{"id": "art_code", "url": "https://github.com/example/code"}]}
@@ -186,11 +186,6 @@ async def test_blank_resource_filters_do_not_restrict_all_search(
         ({"search_type": "resource", "sort": "year_desc"}, "not supported for resource search"),
         ({"search_type": "paper", "sort": "popular"}, "only supported for resource search"),
         ({"search_type": "all", "sort": "linked"}, "only supported for resource search"),
-        ({"search_type": "resource", "ranking_profile": "semantic"}, "semantic embeddings"),
-        (
-            {"search_type": "all", "provider": "github", "ranking_profile": "semantic"},
-            "semantic embeddings",
-        ),
         ({"search_type": "resource", "fields": "abstract"}, "does not exist on search_type"),
         (
             {"search_type": "all", "resource_kind": "model", "fields": "name"},
@@ -249,8 +244,82 @@ async def test_get_resource_accepts_id_or_url(monkeypatch, value):
 
     monkeypatch.setattr(tools, "api_payload", api_payload)
     result = await tools.get_resource(value)
-    assert calls == [("/api/v1/resources/art_072e", None)]
+    assert calls == [("/api/v1/resources/art_072e/context", None)]
     assert result["resource_id"] == "art_072e"
+
+
+async def test_resource_search_accepts_semantic_ranking_profile(monkeypatch):
+    calls = _capture_search(monkeypatch)
+    await tools.search_lacuna(
+        "blackwell tcgen05 cute gemm",
+        search_type="resource",
+        ranking_profile="semantic",
+        limit=3,
+    )
+    assert calls[0][0] == "/api/v1/search"
+    assert calls[0][1]["type"] == "resource"
+    assert calls[0][1]["ranking_profile"] == "semantic"
+
+
+async def test_get_resource_views_and_validation(monkeypatch):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append((path, params))
+        return {"id": "art_cutlass", "ok": True}
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+
+    await tools.get_resource("art_cutlass", view="context", query="tcgen05", limit=5)
+    await tools.get_resource("art_cutlass", view="readme", offset=100, max_chars=5000)
+    await tools.get_resource("art_cutlass", view="tree", path="include/cute", query="sm100")
+    await tools.get_resource("art_cutlass", view="search", query="TiledMMA", path="include")
+    await tools.get_resource(
+        "art_cutlass",
+        view="file",
+        path="include/cute/atom/mma_traits_sm100.hpp",
+        offset=0,
+        max_chars=4000,
+    )
+    await tools.get_resource("art_cutlass", view="full")
+
+    assert calls == [
+        ("/api/v1/resources/art_cutlass/context", {"q": "tcgen05", "limit": 5}),
+        ("/api/v1/resources/art_cutlass/readme", {"offset": 100, "max_chars": 5000}),
+        (
+            "/api/v1/resources/art_cutlass/tree",
+            {"limit": 10, "offset": 0, "path": "include/cute", "q": "sm100"},
+        ),
+        (
+            "/api/v1/resources/art_cutlass/search",
+            {"q": "TiledMMA", "limit": 10, "offset": 0, "path": "include"},
+        ),
+        (
+            "/api/v1/resources/art_cutlass/file",
+            {"path": "include/cute/atom/mma_traits_sm100.hpp", "offset": 0, "max_chars": 4000},
+        ),
+        ("/api/v1/resources/art_cutlass", None),
+    ]
+
+    with pytest.raises(ValueError, match="query is required"):
+        await tools.get_resource("art_cutlass", view="search")
+    with pytest.raises(ValueError, match="path is required"):
+        await tools.get_resource("art_cutlass", view="file")
+
+
+async def test_get_resource_context_falls_back_when_route_missing(monkeypatch):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append(path)
+        if path.endswith("/context"):
+            raise LacunaMCPError("Not Found", status_code=404, detail="Not Found")
+        return {"id": "art_legacy", "title": "Legacy"}
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    res = await tools.get_resource("art_legacy", view="context")
+    assert res["resource_id"] == "art_legacy"
+    assert calls == ["/api/v1/resources/art_legacy/context", "/api/v1/resources/art_legacy"]
 
 
 async def test_mcp_resource_search_over_http(monkeypatch):
@@ -361,14 +430,16 @@ async def test_get_resource_resolves_external_slug_and_url(monkeypatch, raw_inpu
 
     async def api_payload(path, *, params=None):
         calls.append((path, params))
-        assert path == "/api/v1/resources/resolve"
-        assert params == {"ref": expected_ref}
+        if path == "/api/v1/resources/resolve":
+            assert params == {"ref": expected_ref}
+            return {"id": "art_resolved", "title": "resolved-resource"}
+        assert path == "/api/v1/resources/art_resolved/context"
         return {"id": "art_resolved", "title": "resolved-resource"}
 
     monkeypatch.setattr(tools, "api_payload", api_payload)
     result = await tools.get_resource(raw_input)
     assert result["resource_id"] == "art_resolved"
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 async def test_get_resource_external_ref_falls_back_to_resource_search(monkeypatch):
@@ -391,7 +462,7 @@ async def test_get_resource_external_ref_falls_back_to_resource_search(monkeypat
                     }
                 ]
             }
-        if path == "/api/v1/resources/art_ds_1":
+        if path == "/api/v1/resources/art_ds_1/context":
             return {"id": "art_ds_1", "title": "open-thoughts/OpenThoughts3-1.2M"}
         raise AssertionError(f"Unexpected path {path}")
 
@@ -403,7 +474,7 @@ async def test_get_resource_external_ref_falls_back_to_resource_search(monkeypat
     assert [c[0] for c in calls] == [
         "/api/v1/resources/resolve",
         "/api/v1/resources",
-        "/api/v1/resources/art_ds_1",
+        "/api/v1/resources/art_ds_1/context",
     ]
 
 

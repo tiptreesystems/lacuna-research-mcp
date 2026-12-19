@@ -49,7 +49,7 @@ def test_bm25_profile_accepts_every_supported_search_type(search_type: str) -> N
 
 @pytest.mark.parametrize(
     "search_type",
-    ["author", "institution", "cluster", "hypothesis", "venue", "resource"],
+    ["author", "institution", "cluster", "hypothesis", "venue", "benchmark"],
 )
 def test_semantic_profile_rejects_every_unsupported_search_type(search_type: str) -> None:
     with pytest.raises(
