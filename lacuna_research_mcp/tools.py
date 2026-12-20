@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
+import httpx
 from pydantic import AliasChoices, BeforeValidator, Field
 
 from lacuna_research_mcp.client import api_object, api_payload
@@ -809,6 +810,7 @@ def _fulltext_unavailable(artifact_id: str, detail: str | None) -> dict[str, Any
     reason = detail or "Lacuna holds no text for this paper."
     return {
         "available": False,
+        "fulltext_available": False,
         "artifact_id": artifact_id,
         "view": "fulltext",
         "message": (
@@ -816,6 +818,43 @@ def _fulltext_unavailable(artifact_id: str, detail: str | None) -> dict[str, Any
             "identifiers (DOI, arXiv ID) point to the publisher's copy."
         ),
     }
+
+
+def _is_fulltext_fallback_error(exc: LacunaMCPError) -> bool:
+    if exc.reason == "fulltext_unavailable":
+        return True
+    if exc.status_code in {404, 502, 503, 504}:
+        return True
+    if isinstance(exc.__cause__, httpx.TimeoutException):
+        return True
+    msg = str(exc).lower()
+    return "timed out" in msg or "timeout" in msg
+
+
+async def _fulltext_fallback(artifact_id: str, exc: LacunaMCPError) -> dict[str, Any]:
+    detail = exc.detail or str(exc) or None
+    payload = _fulltext_unavailable(artifact_id, detail)
+    try:
+        ctx = await _paper_payload(
+            artifact_id,
+            _PAPER_VIEW_ROUTES["context"],
+            params={"view": "compact", "figure_limit": 0, "include_resources": False},
+        )
+    except LacunaMCPError:
+        return payload
+    for key in (
+        "title",
+        "abstract",
+        "summary_markdown",
+        "url",
+        "arxiv_id",
+        "doi",
+        "year",
+        "venue",
+    ):
+        if ctx.get(key) is not None:
+            payload[key] = ctx[key]
+    return payload
 
 
 def _blog_unavailable(artifact_id: str, detail: str | None) -> dict[str, Any]:
@@ -1078,8 +1117,8 @@ async def get_paper(
     try:
         return await _paper_payload(artifact_id, route_template, params=params)
     except LacunaMCPError as exc:
-        if normalized_view == "fulltext" and exc.reason == "fulltext_unavailable":
-            return _fulltext_unavailable(artifact_id, exc.detail)
+        if normalized_view == "fulltext" and _is_fulltext_fallback_error(exc):
+            return await _fulltext_fallback(artifact_id, exc)
         if (
             normalized_view == "blog"
             and exc.status_code == 404
@@ -1121,19 +1160,22 @@ async def get_resource(
     shape (matching `get_paper`):
     - "context" (default): compact agent-oriented brief with deduplicated
       overview, preserved README quickstart code blocks, stratified `repo_map`
-      and polyglot API symbols (or `dataset_profile` / model `config.json`),
-      linked `publications`, and `benchmarks`. Pass `query` to also include
-      top `limit` intra-resource file/symbol matches.
+      and polyglot API symbols (or `dataset_profile` with configs/splits/features/
+      license, or `model_config` merging `config.json`, `generation_config.json`,
+      and `tokenizer_config.json` / chat template info), linked `publications`,
+      and `benchmarks`. Pass `query` to also include top `limit` intra-resource
+      file/symbol matches.
     - "readme": full unstripped Markdown README / card with code blocks
       preserved, paged with `offset` and `max_chars` (default 20,000).
     - "tree": browse the repository's directory/file tree (`path` for a subtree
       prefix, `query` for filename/path filtering, `limit`/`offset` for paging).
     - "search": search inside this resource across its indexed file paths,
-      multi-language API declarations/headers, docs, and examples (requires
-      `query`; optional `path` prefix, `limit`, `offset`).
+      multi-language API declarations/headers, docs, and examples with
+      line-numbered match windows (requires `query`; optional `path` prefix,
+      `limit`, `offset`; an empty `query` falls back to `view="tree"`).
     - "file": read a specific text/code/header/example file at the resource's
       pinned commit revision (requires `path`; paged with `offset`/`max_chars`).
-    - "full": raw upstream resource record (legacy shape).
+    - "full": raw upstream resource record (legacy shape; respects `max_chars`).
 
     Benchmarks (kind "benchmark") return the scores papers report on them:
     - `leaderboards`, `scores`, `resources`, and `publications`.
@@ -1168,34 +1210,61 @@ async def get_resource(
         raise ValueError("max_chars must be greater than or equal to 1")
     clean_query = str(query or "").strip()
     clean_path = str(path or "").strip()
+    search_fallback_to_tree = False
+    effective_view = normalized_view
     if normalized_view == "search" and not clean_query:
-        raise ValueError("query is required when view='search'.")
+        effective_view = "tree"
+        search_fallback_to_tree = True
     if normalized_view == "file" and not clean_path:
         raise ValueError("path is required when view='file'.")
 
     external_ref = extract_external_resource_ref(resource_id_or_url)
     if external_ref is not None:
-        return await _resolve_external_resource(
+        payload = await _resolve_external_resource(
             external_ref[0],
             external_ref[1],
-            view=normalized_view,
+            view=effective_view,
             path=clean_path,
             query=clean_query,
             limit=limit,
             offset=offset,
             max_chars=max_chars,
         )
+    else:
+        resource_id = extract_resource_id(resource_id_or_url)
+        payload = await _fetch_resource_view(
+            resource_id,
+            view=effective_view,
+            path=clean_path,
+            query=clean_query,
+            limit=limit,
+            offset=offset,
+            max_chars=max_chars,
+        )
+    if search_fallback_to_tree:
+        payload["fallback_from_view"] = "search"
+        payload["note"] = (
+            "view='search' requires a non-empty query; returned view='tree' so you can "
+            "browse paths and pick a file or search term."
+        )
+    return payload
 
-    resource_id = extract_resource_id(resource_id_or_url)
-    return await _fetch_resource_view(
-        resource_id,
-        view=normalized_view,
-        path=clean_path,
-        query=clean_query,
-        limit=limit,
-        offset=offset,
-        max_chars=max_chars,
-    )
+
+def _clip_full_resource_payload(
+    payload: dict[str, Any], max_chars: int | None
+) -> dict[str, Any]:
+    if max_chars is None:
+        return payload
+    truncated = False
+    for field in ("content_text", "readme", "readme_excerpt", "summary_markdown"):
+        val = payload.get(field)
+        if isinstance(val, str) and len(val) > max_chars:
+            payload[field] = val[:max_chars]
+            truncated = True
+    if truncated:
+        payload["truncated"] = True
+        payload["max_chars"] = max_chars
+    return payload
 
 
 async def _fetch_resource_view(
@@ -1231,6 +1300,8 @@ async def _fetch_resource_view(
         params = {"path": path, "offset": offset}
         if max_chars is not None:
             params["max_chars"] = max_chars
+    elif view == "full" and max_chars is not None:
+        params = {"max_chars": max_chars}
 
     try:
         payload = await api_payload(route, params=params)
@@ -1251,6 +1322,8 @@ async def _fetch_resource_view(
             status_code=404,
         ) from exc
     payload["resource_id"] = resource_id
+    if view == "full":
+        return _clip_full_resource_payload(payload, max_chars)
     return payload
 
 
@@ -1308,7 +1381,7 @@ async def _resolve_external_resource(
             resolved_id = str(rid)
             if view == "full":
                 payload["resource_id"] = resolved_id
-                return payload
+                return _clip_full_resource_payload(payload, max_chars)
     except LacunaMCPError as exc:
         if exc.status_code != 404:
             raise

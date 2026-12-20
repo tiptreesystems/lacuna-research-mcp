@@ -301,8 +301,11 @@ async def test_get_resource_views_and_validation(monkeypatch):
         ("/api/v1/resources/art_cutlass", None),
     ]
 
-    with pytest.raises(ValueError, match="query is required"):
-        await tools.get_resource("art_cutlass", view="search")
+    empty_search = await tools.get_resource("art_cutlass", view="search")
+    assert empty_search["fallback_from_view"] == "search"
+    assert "view='tree'" in empty_search["note"]
+    assert calls[-1] == ("/api/v1/resources/art_cutlass/tree", {"limit": 10, "offset": 0})
+
     with pytest.raises(ValueError, match="path is required"):
         await tools.get_resource("art_cutlass", view="file")
 
@@ -549,3 +552,61 @@ async def test_resource_http_errors_give_hint_only_for_not_found(monkeypatch, st
     else:
         assert "403" in message
         assert "get_paper" not in message
+
+
+async def test_get_resource_full_view_forwards_and_clips_max_chars(monkeypatch):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append((path, params))
+        return {
+            "id": "art_cutlass",
+            "title": "NVIDIA/cutlass",
+            "content_text": "x" * 200,
+            "readme": "y" * 150,
+        }
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_resource("art_cutlass", view="full", max_chars=50)
+    assert calls == [("/api/v1/resources/art_cutlass", {"max_chars": 50})]
+    assert len(result["content_text"]) == 50
+    assert len(result["readme"]) == 50
+    assert result["truncated"] is True
+    assert result["max_chars"] == 50
+
+
+@pytest.mark.parametrize(
+    "exc_factory",
+    [
+        lambda: LacunaMCPError("No fulltext", status_code=404, reason="fulltext_unavailable", detail="No fulltext"),
+        lambda: LacunaMCPError("Gateway Timeout", status_code=504, detail="Upstream timed out"),
+        lambda: LacunaMCPError("Lacuna API request failed: ReadTimeout", status_code=None),
+    ],
+)
+async def test_get_paper_fulltext_graceful_fallback_returns_context(monkeypatch, exc_factory):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append((path, params))
+        if path.endswith("/fulltext"):
+            raise exc_factory()
+        if path.endswith("/context/paper/art_p1"):
+            return {
+                "artifact_id": "art_p1",
+                "title": "Test Paper",
+                "abstract": "Compact abstract.",
+                "summary_markdown": "## Summary",
+                "year": 2026,
+            }
+        raise AssertionError(f"Unexpected path {path}")
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_paper("art_p1", view="fulltext")
+    assert result["available"] is False
+    assert result["fulltext_available"] is False
+    assert result["artifact_id"] == "art_p1"
+    assert result["title"] == "Test Paper"
+    assert result["abstract"] == "Compact abstract."
+    assert result["summary_markdown"] == "## Summary"
+    assert calls[0][0] == "/api/v1/papers/art_p1/fulltext"
+    assert calls[1][0] == "/api/v1/context/paper/art_p1"
