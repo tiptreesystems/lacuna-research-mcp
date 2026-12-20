@@ -578,7 +578,9 @@ async def test_get_resource_full_view_forwards_and_clips_max_chars(monkeypatch):
 @pytest.mark.parametrize(
     "exc_factory",
     [
-        lambda: LacunaMCPError("No fulltext", status_code=404, reason="fulltext_unavailable", detail="No fulltext"),
+        lambda: LacunaMCPError(
+            "No fulltext", status_code=404, reason="fulltext_unavailable", detail="No fulltext"
+        ),
         lambda: LacunaMCPError("Gateway Timeout", status_code=504, detail="Upstream timed out"),
         lambda: LacunaMCPError("Lacuna API request failed: ReadTimeout", status_code=None),
     ],

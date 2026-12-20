@@ -1250,9 +1250,7 @@ async def get_resource(
     return payload
 
 
-def _clip_full_resource_payload(
-    payload: dict[str, Any], max_chars: int | None
-) -> dict[str, Any]:
+def _clip_full_resource_payload(payload: dict[str, Any], max_chars: int | None) -> dict[str, Any]:
     if max_chars is None:
         return payload
     truncated = False
