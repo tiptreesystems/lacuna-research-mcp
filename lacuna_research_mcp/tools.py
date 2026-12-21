@@ -517,15 +517,20 @@ async def search_lacuna(
     family: str = "",
     reproducible_only: bool = False,
 ) -> dict[str, Any]:
-    """Search Lacuna's ML/AI corpus for papers, research directions, authors,
-    venues, institutions, novel research hypotheses, and research resources
-    (code repositories, datasets, models, demos, and benchmarks).
+    """Search Lacuna's ML/AI corpus for papers, research directions,
+    authors, venues, institutions, novel research hypotheses, and research
+    resources (GitHub code repositories, Hugging Face datasets and models,
+    demos, and benchmark leaderboards).
+
+    Scope is strictly ML and AI research: never call this for local Python,
+    PyTorch, or CUDA debugging, CLI flags, clinical trials, medicine,
+    econometrics, biographies, or general web queries.
 
     Start here for any question without an ID, EXCEPT:
     - If you already have an arXiv ID, DOI, or arXiv/DOI/OpenReview URL, call
       get_paper directly.
     - For scores, leaderboards or SOTA on a benchmark you can name, call
-      get_resource with that name.
+      get_resource with that name (or search_benchmarks to discover one).
 
     Set search_type to match the question (do not default to "paper" for
     non-paper questions): paper for literature; cluster for a research
@@ -1013,9 +1018,11 @@ async def get_paper(
     include_resources: bool = True,
     offset: int = 0,
     max_chars: int | None = None,
+    query: str = "",
 ) -> dict[str, Any]:
-    """Fetch one paper: its summary, authors, venue, figures, linked resources,
-    or full text.
+    """Fetch one ML/AI paper: its Tiptree summary, authors, venue, figures,
+    linked resources, benchmark scores, open-licensed full text, or relevant
+    query excerpts.
 
     Accepts a Lacuna artifact ID or paper URL from search_lacuna, or an outside
     identifier for the same paper: an arXiv ID (2310.06825), a DOI, or an
@@ -1023,10 +1030,9 @@ async def get_paper(
     or after a search. For an outside identifier that is not in Lacuna's ML/AI
     corpus, the result is `found: false` with a note saying so. Start with the
     default `context` view (summary, metadata, linked directions, resources, and
-    benchmarks) before requesting `fulltext` — especially for DOI-only papers,
-    where Lacuna usually holds the summary/metadata but not the publisher PDF.
-    When a result includes linked directions, resources, or benchmarks, follow
-    up with get_direction or get_resource instead of re-searching.
+    benchmarks) before requesting `fulltext`. When a result includes linked
+    directions, resources, or benchmarks, follow up with get_direction or
+    get_resource instead of re-searching.
 
     include_resources adds linked resources (code repositories, datasets, models,
     and demos) in context and full views by default. Pass False to omit them;
@@ -1051,16 +1057,18 @@ async def get_paper(
     - "figures": just the figures list.
     - "concepts": just the concepts list.
     - "neighbors": just the related-papers list.
-    - "fulltext": the paper itself, `max_chars` at a time (default 40,000;
-      1,000 to 100,000, other values are moved into that range) from
-      `offset`; pass the returned `next_offset` to keep reading.
-      `total_chars` is the length of the whole text, and an `offset` past it
-      returns empty text. `format` says what you got: "latex" is the arXiv
-      LaTeX source without its bibliography (citations appear as \\cite
-      keys); "pdf_text" is text extracted from the PDF, where equations and
-      tables can be garbled. Lacuna holds text for most arXiv papers and for
-      fewer papers known only by DOI; a paper without text returns
-      `available: false`.
+    - "fulltext": license-gated paper text access. For works carrying a verified
+      Creative Commons redistribution license (CC BY, CC BY-SA, or CC0, such as
+      CC-licensed arXiv preprints, PMLR, and ACL Anthology), returns the text
+      (`mode="fulltext"`, paged with `offset` and `max_chars`) together with
+      `license_url` and canonical source attribution. For works under arXiv's
+      default non-exclusive license, non-commercial terms, or publisher
+      copyright, complete works are never served; instead returns BM25-ranked
+      relevant excerpts matching `query` (`mode="excerpts"`, up to 8,000 chars
+      and capped at 25% of the paper, non-paginatable) plus canonical links to
+      arXiv, OpenReview, or DOI. Pass `query` (for example `"sliding window
+      attention"` or `"GRPO loss equation"`) to target specific sections,
+      equations, or tables.
     - "benchmarks": every benchmark score the paper reports, split into its own
       results (`proposed`) and the ones it compares against (`comparators`),
       each with a verbatim source quote, plus training and evaluation compute
@@ -1086,6 +1094,8 @@ async def get_paper(
         params = {"offset": offset}
         if max_chars is not None:
             params["max_chars"] = max_chars
+        if str(query or "").strip():
+            params["q"] = str(query).strip()
     if external_paper_identifier(artifact_id_or_url) is not None:
         identifier = artifact_id_or_url.strip()
         resolved = await _resolve_external_paper(identifier)
@@ -1165,8 +1175,12 @@ async def get_resource(
       and `tokenizer_config.json` / chat template info), linked `publications`,
       and `benchmarks`. Pass `query` to also include top `limit` intra-resource
       file/symbol matches.
-    - "readme": full unstripped Markdown README / card with code blocks
-      preserved, paged with `offset` and `max_chars` (default 20,000).
+    - "readme": Markdown README / card text with code blocks preserved. Full
+      paged text (`offset`, `max_chars`, default 20,000) is served only for
+      resources carrying a verified open-source or Creative Commons
+      redistribution license (MIT, Apache-2.0, BSD, ISC, MPL, GPL, CC BY, CC0),
+      with `license` included in the response; resources without a verified open
+      license return a bounded preview excerpt and the canonical source URL.
     - "tree": browse the repository's directory/file tree (`path` for a subtree
       prefix, `query` for filename/path filtering, `limit`/`offset` for paging).
     - "search": search inside this resource across its indexed file paths,
@@ -1175,6 +1189,10 @@ async def get_resource(
       `limit`, `offset`; an empty `query` falls back to `view="tree"`).
     - "file": read a specific text/code/header/example file at the resource's
       pinned commit revision (requires `path`; paged with `offset`/`max_chars`).
+      Served only for resources carrying a verified open-source or Creative
+      Commons redistribution license (MIT, Apache-2.0, BSD, ISC, MPL, GPL,
+      CC BY, CC0), with `license` included in the response; otherwise use
+      `view="context"`, `view="tree"`, `view="search"`, or the canonical URL.
     - "full": raw upstream resource record (legacy shape; respects `max_chars`).
 
     Benchmarks (kind "benchmark") return the scores papers report on them:
@@ -2212,6 +2230,7 @@ async def list_resource_tags(
 
 TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
     search_lacuna,
+    search_benchmarks,
     search_conference_schedule,
     get_hypothesis,
     get_direction,
@@ -2230,7 +2249,6 @@ TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
 # Tools that other tools now cover. Clients that saved an earlier tool list can
 # still call them, but they are no longer listed.
 RETIRED_TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
-    search_benchmarks,
     get_benchmark_results,
     get_paper_benchmarks,
     get_conference_program,
@@ -2239,13 +2257,14 @@ RETIRED_TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
 
 # Human-readable titles shown by MCP clients, keyed by tool function name.
 TOOL_TITLES: dict[str, str] = {
-    "search_lacuna": "Search Lacuna",
-    "search_conference_schedule": "Search Conference Schedule",
+    "search_lacuna": "Search ML Papers, Code, Datasets & Benchmarks",
+    "search_benchmarks": "Search ML Benchmarks & Leaderboards",
+    "search_conference_schedule": "Search ML Conference Schedule",
     "get_hypothesis": "Get Research Proposal",
     "get_direction": "Get Research Direction",
     "get_direction_papers": "List Direction Papers",
-    "get_paper": "Get Paper",
-    "get_resource": "Get Resource",
+    "get_paper": "Get ML Paper, Licensed Full Text, Excerpts & Benchmarks",
+    "get_resource": "Get GitHub Repo, Hugging Face Dataset/Model, or Leaderboard",
     "get_author_papers": "List Author Papers",
     "get_author_directions": "List Author Directions",
     "get_author_context": "Get Author",

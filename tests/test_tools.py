@@ -1027,3 +1027,28 @@ async def test_conference_schedule_and_program_tools(
             {"include_breaks": False, "hub": "Atlanta", "day": "2026-12-08"},
         ),
     ]
+
+
+async def test_get_paper_fulltext_forwards_query_param(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        captured.append((path, params))
+        return {"mode": "excerpts", "text": "matched passage", "fulltext_licensed": False}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    res = await tools.get_paper(
+        "art_123",
+        view="fulltext",
+        query="  sliding window attention  ",
+    )
+
+    assert res["mode"] == "excerpts"
+    assert captured == [
+        ("/api/v1/papers/art_123/fulltext", {"offset": 0, "q": "sliding window attention"})
+    ]

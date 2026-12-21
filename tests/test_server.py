@@ -115,7 +115,8 @@ def test_create_mcp_resolves_runtime_config_and_registers_tools(
     assert tuple(inspect.unwrap(tool) for tool in fake_mcp.tools) == (
         tools.TOOL_FUNCTIONS + tools.RETIRED_TOOL_FUNCTIONS
     )
-    assert len(tools.TOOL_FUNCTIONS) == 14
+    assert len(tools.TOOL_FUNCTIONS) == 15
+    assert len(server.SERVER_INSTRUCTIONS.split("\n\n")[0]) <= 512
     listed_count = len(tools.TOOL_FUNCTIONS)
     assert fake_mcp.tool_titles[:listed_count] == [
         tools.TOOL_TITLES[f.__name__] for f in tools.TOOL_FUNCTIONS

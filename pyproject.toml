@@ -1,7 +1,7 @@
 [project]
 name = "lacuna-research-mcp"
-version = "0.6.23"
-description = "MCP server for Lacuna, a research map for machine learning: search directions, papers, authors, venues, and AI-generated research proposals."
+version = "0.6.24"
+description = "Search 2.3M ML and AI papers (arXiv, OpenReview), benchmark leaderboards, linked GitHub code and Hugging Face datasets/models, research directions, authors, and conference schedules."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
