@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "lacuna-research-mcp",
-  "version": "0.6.22",
-  "description": "Search Lacuna's ML research graph for papers, directions, authors, venues, and hypotheses.",
+  "version": "0.6.24",
+  "description": "Search 2.3M ML and AI papers (arXiv, OpenReview), benchmark leaderboards, linked GitHub code and Hugging Face datasets/models, research directions, authors, and conference schedules.",
   "author": {
     "name": "Tiptree Advanced Systems Corporation",
     "email": "martin@tiptreesystems.com",

@@ -25,30 +25,36 @@ from lacuna_research_mcp.views import (
 # characters, which is all some MCP clients (e.g. Codex) surface. Scope and the
 # per-question routes follow after that boundary.
 SERVER_INSTRUCTIONS = (
-    "Lacuna is a read-only knowledge graph of machine learning and AI research "
-    "from Tiptree Systems: papers, research directions (clusters), authors, "
-    "venues, institutions, benchmarks, hypotheses, and paper-linked resources "
-    "(code, datasets, models). Workflow: call search_lacuna first, then pass the "
-    "IDs or URLs it returns to the detail tools. When a Lacuna entity materially "
-    "informs an answer, cite its canonical Lacuna URL so the user can inspect "
-    "the source. All tools are read-only and never mutate state."
-    "\n\nScope: ML and AI research. Lacuna has no reference lists or citation "
-    "graph, and it does not cover biographies, news, or "
-    "non-research web content; answer those from other sources rather than "
-    "guessing. For conferences commonly known by an acronym, search using the "
-    "standard acronym (for example, NeurIPS, ICML, ICLR, CVPR, or ACL); expanded "
-    "conference names may not be indexed."
+    "Lacuna is Tiptree Systems' read-only graph of ML and AI research: 2.3M papers "
+    "(arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, ACL), benchmark leaderboards, "
+    "linked GitHub code and Hugging Face datasets/models, research directions, "
+    "authors, labs, conference schedules, and hypotheses. Full text is served only "
+    "for verified CC BY, CC BY-SA, or CC0 works (with license_url); other papers "
+    "return relevant query excerpts and source links. When a Lacuna entity "
+    "informs an answer, cite its canonical Lacuna URL."
+    "\n\nScope and boundaries: ML and AI research only. Lacuna has no reference "
+    "lists or citation graph. Do not call Lacuna for programming errors, PyTorch "
+    "or CUDA stack traces, CLI flags, local Python/SQL/React/Docker/LaTeX coding "
+    "tasks (even when they mention Hugging Face, FineWeb, flash_attn, vLLM, or "
+    "GSM8K), clinical medicine, clinical trials, econometrics, wet-lab biology, "
+    "biographies, news, or non-research web queries; answer those from coding "
+    "knowledge or other sources. For conferences commonly known by an acronym, "
+    "search using the standard acronym (for example, NeurIPS, ICML, ICLR, CVPR, "
+    "or ACL); expanded conference names may not be indexed."
     "\n\nChoose the route by the question. When the question is about people or "
     "a field, do not stop at a list of papers:"
     "\n- One known paper (arXiv ID, DOI, or an arXiv, DOI or OpenReview URL): "
     "get_paper accepts these directly. Its default view is a summary; "
-    'view="fulltext" reads the paper itself.'
+    'view="fulltext" returns licensed full text (CC BY, CC BY-SA, or CC0 with '
+    "license_url) or BM25-ranked relevant query excerpts (up to 8,000 chars, "
+    'capped at 25% of the paper) plus canonical source links. Pass query="..." '
+    "to target specific equations, methods, or tables."
     '\n- Literature on a topic: search_lacuna(search_type="paper"), then '
     "get_paper on the few results that matter."
     "\n- Benchmarks, leaderboards or SOTA numbers: get_resource with the "
-    'benchmark\'s name (for example "gsm8k"), or search_lacuna(search_type='
-    '"resource", resource_kind="benchmark") to find one. For every score one '
-    "paper reports, with its compute and reproducibility details, use "
+    'benchmark\'s name (for example "gsm8k", "IN-1K", "MS-COCO"), or '
+    "search_benchmarks to find a benchmark by topic or modality. For every score "
+    "one paper reports, with verbatim source quotes and compute details, use "
     'get_paper(view="benchmarks").'
     "\n- Conference schedules & programs (e.g. NeurIPS 2026 across Sydney, "
     "Atlanta, and Paris): search_conference_schedule for talks, tutorials, "
@@ -65,10 +71,12 @@ SERVER_INSTRUCTIONS = (
     "\n- Where a field is heading: get_direction for the map of a direction and "
     'its neighbors; search_lacuna(search_type="hypothesis") and get_hypothesis '
     "for open research ideas."
-    '\n- Code, datasets or models: search_lacuna(search_type="resource", '
-    'resource_kind="codebase"|"dataset"|"model", sort="popular"|"linked"|"relevance"), '
-    "then get_resource for download/star counts, card/README excerpts, and "
-    "linked papers (dataset_for vs uses_dataset)."
+    "\n- Code, datasets or models: pass a GitHub/HF owner/repo slug directly to "
+    'get_resource, or call search_lacuna(search_type="resource", '
+    'resource_kind="codebase"|"dataset"|"model", sort="popular"|"linked"|"relevance"). '
+    "Full README and file text are served only for resources with a verified "
+    "open-source or Creative Commons license; other resources return bounded "
+    'previews or view="search" snippets and canonical links.'
     "\n\nKeep calls small. Default views are compact; request a full view only "
     "when a field you need is missing. One well-phrased search is better than "
     "several paraphrases of it."
