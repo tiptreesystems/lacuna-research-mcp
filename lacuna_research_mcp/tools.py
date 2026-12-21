@@ -1925,9 +1925,9 @@ async def search_benchmarks(
     Resolves aliases (such as IN-1K, GSM-8K, MS-COCO, SmellNet) and returns
     paper_count, recent_paper_count (2025-2026), observation_count, default_task,
     and modality. Pass `reproducible_only=True` to filter to benchmarks with a
-    live-verified reproducible open-weights baseline. Pass a result's `slug` or
-    `url` to get_benchmark_results for protocol-matched cohorts and reported
-    paper scores.
+    live-verified reproducible open-weights baseline. Pass a result's `slug`,
+    `id` or `url` to get_resource for its leaderboards and reported paper
+    scores.
 
     sort accepts papers (default), trending (2025-2026 momentum), observations,
     name, or overview.
