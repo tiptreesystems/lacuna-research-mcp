@@ -2184,6 +2184,8 @@ async def search_conference_schedule(
     affinity events, competitions, rooms, local times, and specific paper
     poster numbers (e.g. '#S1717') or oral slots. Use `session` to filter to
     an exact poster/oral session name and `offset` with `limit` to paginate.
+    `deadlines` lists the edition's known submission and decision dates with the
+    official link, even before a program exists; pass the edition's `year`.
 
     view="program" returns the program in time order, grouped by hub and day,
     without individual papers: `limit` events a page, continued at `next_offset`.
