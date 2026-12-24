@@ -274,6 +274,14 @@ def _alias_compact_view(value: Any) -> Any:
 
 _CompactAsContext = BeforeValidator(_alias_compact_view)
 
+
+def _alias_paper_view(value: Any) -> Any:
+    # The default view is the one that carries a paper's summary.
+    if isinstance(value, str) and value.strip().lower() == "summary":
+        return "context"
+    return _alias_compact_view(value)
+
+
 PaperView = Annotated[
     Literal[
         "context",
@@ -286,7 +294,7 @@ PaperView = Annotated[
         "fulltext",
         "benchmarks",
     ],
-    _CompactAsContext,
+    BeforeValidator(_alias_paper_view),
 ]
 DirectionView = Annotated[Literal["context", "full"], _CompactAsContext]
 ResourceView = Annotated[
@@ -810,6 +818,24 @@ def _paper_url_not_recognized(url: str) -> dict[str, Any]:
     }
 
 
+async def _resource_for_paper_id(artifact_id: str, *, query: str = "") -> dict[str, Any] | None:
+    """Return the resource card when an ID given to get_paper names a resource.
+
+    Papers and resources share the art_ prefix, and resource search results
+    carry resource IDs, so callers often pass one to get_paper.
+    """
+    try:
+        payload = await _fetch_resource_view(artifact_id, view="context", query=query)
+    except LacunaMCPError:
+        return None
+    kind = payload.get("kind") or "resource"
+    payload["note"] = (
+        f"{artifact_id} is a {kind}, not a paper, so this is its resource card. "
+        "Use get_resource with this ID for its README, file tree or files."
+    )
+    return payload
+
+
 def _fulltext_unavailable(artifact_id: str, detail: str | None) -> dict[str, Any]:
     # A paper Lacuna has no text for is an answer, not a failure of the tool.
     reason = detail or "Lacuna holds no text for this paper."
@@ -1096,8 +1122,8 @@ async def get_paper(
             params["max_chars"] = max_chars
         if str(query or "").strip():
             params["q"] = str(query).strip()
-    if external_paper_identifier(artifact_id_or_url) is not None:
-        identifier = artifact_id_or_url.strip()
+    identifier = external_paper_identifier(artifact_id_or_url)
+    if identifier is not None:
         resolved = await _resolve_external_paper(identifier)
         if resolved is None:
             return _paper_not_found(identifier)
@@ -1127,6 +1153,10 @@ async def get_paper(
     try:
         return await _paper_payload(artifact_id, route_template, params=params)
     except LacunaMCPError as exc:
+        if exc.status_code == 404 and exc.detail == "Paper not found":
+            resource = await _resource_for_paper_id(artifact_id, query=str(query or "").strip())
+            if resource is not None:
+                return resource
         if normalized_view == "fulltext" and _is_fulltext_fallback_error(exc):
             return await _fulltext_fallback(artifact_id, exc)
         if (
@@ -1163,8 +1193,9 @@ async def get_resource(
     owner/repo slug ("NVIDIA/cutlass", "nvidia/OpenMathReasoning"),
     a prefixed provider key ("dataset:org/name"), or a Hugging Face / GitHub URL.
     For a benchmark, pass its ID (bmk_...), its Lacuna /benchmark/... URL, or
-    just its name ("gsm8k", "IN-1K", "MS-COCO"). An unknown benchmark name
-    returns `found: false` with the closest matches.
+    just its name ("gsm8k", "IN-1K", "MS-COCO"). A repository, dataset, model or
+    benchmark that Lacuna does not hold returns `found: false` with the closest
+    matches.
 
     For repositories, datasets, models and demos, `view` selects the response
     shape (matching `get_paper`):
@@ -1259,7 +1290,7 @@ async def get_resource(
             offset=offset,
             max_chars=max_chars,
         )
-    if search_fallback_to_tree:
+    if search_fallback_to_tree and payload.get("found") is not False:
         payload["fallback_from_view"] = "search"
         payload["note"] = (
             "view='search' requires a non-empty query; returned view='tree' so you can "
@@ -1378,6 +1409,44 @@ def _match_external_candidate(
     return best[1] if best is not None else None
 
 
+def _resource_source_urls(raw_ref: str, slug: str) -> list[str]:
+    """Where an outside resource reference lives, or could live for a bare owner/repo."""
+    if is_web_url(raw_ref):
+        return [raw_ref]
+    prefix = raw_ref.split(":", 1)[0].lower() if ":" in raw_ref else ""
+    if prefix == "dataset":
+        return [f"https://huggingface.co/datasets/{slug}"]
+    if prefix in {"model", "huggingface", "hf"}:
+        return [f"https://huggingface.co/{slug}"]
+    if prefix in {"codebase", "software", "github"}:
+        return [f"https://github.com/{slug}"]
+    return [f"https://github.com/{slug}", f"https://huggingface.co/{slug}"]
+
+
+def _resource_not_found(raw_ref: str, slug: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    # A repository or dataset Lacuna does not hold is an answer, not a failure of the tool.
+    return {
+        "found": False,
+        "identifier": raw_ref,
+        "message": (
+            f"Lacuna has no resource for {raw_ref!r}. It may still exist: Lacuna holds only "
+            "part of GitHub and Hugging Face. Read it at its source if you can, or call "
+            "search_lacuna with the project's name to find its paper."
+        ),
+        "possible_urls": _resource_source_urls(raw_ref, slug),
+        "closest_matches": [
+            {
+                "id": item["id"],
+                "title": item["title"],
+                "kind": item.get("kind") or item.get("resource_kind"),
+                "url": item.get("url") or item.get("canonical_url"),
+            }
+            for item in items[:3]
+            if item.get("id") and item.get("title")
+        ],
+    }
+
+
 async def _resolve_external_resource(
     raw_ref: str,
     search_slug: str,
@@ -1432,16 +1501,7 @@ async def _resolve_external_resource(
             max_chars=max_chars,
         )
 
-    candidates = [
-        f"{item.get('title')} ({item.get('kind') or item.get('resource_kind') or 'resource'}, {item.get('id')})"
-        for item in items[:3]
-        if item.get("id") and item.get("title")
-    ]
-    hint = f" Closest matches: {', '.join(candidates)}." if candidates else ""
-    raise LacunaMCPError(
-        f"Resource {raw_ref!r} was not found.{hint} {RESOURCE_LOOKUP_HINT}",
-        status_code=404,
-    )
+    return _resource_not_found(raw_ref, search_slug, items)
 
 
 # A popular benchmark has dozens of leaderboards with hundreds of papers each;
@@ -2043,8 +2103,8 @@ async def get_paper_benchmarks(artifact_id_or_url: PaperRef) -> dict[str, Any]:
     Accepts a Lacuna paper artifact ID (`art_...`), Work ID (`wrk_...`), Lacuna
     paper/work URL, arXiv ID, DOI, or OpenReview URL.
     """
-    if external_paper_identifier(artifact_id_or_url) is not None:
-        identifier = artifact_id_or_url.strip()
+    identifier = external_paper_identifier(artifact_id_or_url)
+    if identifier is not None:
         resolved = await _resolve_external_paper(identifier)
         if resolved is None:
             return _paper_not_found(identifier)

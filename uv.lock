@@ -347,7 +347,7 @@ wheels = [
 
 [[package]]
 name = "lacuna-research-mcp"
-version = "0.6.25"
+version = "0.6.26"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

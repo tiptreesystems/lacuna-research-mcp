@@ -275,11 +275,14 @@ def extract_venue_key_year(value: str, year: int | None = None) -> tuple[str, in
 
 
 _ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?"
+_EXTERNAL_PAPER_HOST_RE = re.compile(
+    r"(?:www\.)?(?:arxiv\.org|(?:dx\.)?doi\.org|openreview\.net)/", re.IGNORECASE
+)
 _EXTERNAL_PAPER_PATTERNS = (
     re.compile(rf"(?:arxiv:\s*)?{_ARXIV_ID}", re.IGNORECASE),
     re.compile(r"(?:doi:\s*)?10\.\d{4,9}/\S+", re.IGNORECASE),
     re.compile(
-        r"https?://(?:www\.)?(?:arxiv\.org/(?:abs|pdf|html)/|(?:dx\.)?doi\.org/10\.|"
+        r"(?:https?://)?(?:www\.)?(?:arxiv\.org/(?:abs|pdf|html)/|(?:dx\.)?doi\.org/10\.|"
         r"openreview\.net/(?:forum|pdf)\?id=)\S+",
         re.IGNORECASE,
     ),
@@ -287,12 +290,13 @@ _EXTERNAL_PAPER_PATTERNS = (
 
 
 def external_paper_identifier(value: str) -> str | None:
-    """Return value when it is an arXiv ID, a DOI, or an arXiv/DOI/OpenReview URL.
+    """Return an arXiv ID, a DOI, or an arXiv/DOI/OpenReview URL; None for anything else.
 
     These name a paper outside Lacuna, so the caller resolves them through
-    search rather than treating them as a Lacuna artifact ID or page URL.
+    search rather than treating them as a Lacuna artifact ID or page URL. A URL
+    written without its scheme (arxiv.org/abs/...) is returned with https://.
     """
     value = value.strip()
-    if any(pattern.fullmatch(value) for pattern in _EXTERNAL_PAPER_PATTERNS):
-        return value
-    return None
+    if not any(pattern.fullmatch(value) for pattern in _EXTERNAL_PAPER_PATTERNS):
+        return None
+    return f"https://{value}" if _EXTERNAL_PAPER_HOST_RE.match(value) else value
