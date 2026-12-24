@@ -805,6 +805,20 @@ def _paper_not_found(identifier: str) -> dict[str, Any]:
     }
 
 
+def _paper_not_indexed(identifier: str, arxiv_record: dict[str, Any]) -> dict[str, Any]:
+    # Lacuna holds only the paper's arXiv record: still a miss, but one that says what the paper is.
+    return {
+        "found": False,
+        "identifier": identifier,
+        "message": (
+            "Lacuna has not fully indexed this paper yet, so it has no Lacuna page, summary, "
+            "full text, benchmarks or linked resources for it. arxiv_record holds the title, "
+            "authors, year, abstract and arXiv link."
+        ),
+        "arxiv_record": arxiv_record,
+    }
+
+
 def _paper_url_not_recognized(url: str) -> dict[str, Any]:
     # A paper page on another site is a lookup that found nothing, not a bad call.
     return {
@@ -902,10 +916,10 @@ def _blog_unavailable(artifact_id: str, detail: str | None) -> dict[str, Any]:
     }
 
 
-async def _resolve_external_paper(identifier: str) -> str | None:
+async def _resolve_external_paper(identifier: str) -> str | dict[str, Any]:
     """Return the Lacuna artifact ID for an arXiv ID, DOI or arXiv/DOI/OpenReview URL.
 
-    Returns None when Lacuna has no paper with that identifier.
+    Returns the answer to give instead when Lacuna has no paper with that identifier.
     """
     payload = await api_payload(
         "/api/v1/search", params={"q": identifier, "type": "paper", "limit": 1}
@@ -916,7 +930,10 @@ async def _resolve_external_paper(identifier: str) -> str | None:
         artifact_id = results[0].get("artifact_id") or results[0].get("id")
         if artifact_id:
             return str(artifact_id)
-    return None
+    arxiv_record = (payload.get("identifier_missing") or {}).get("record")
+    if arxiv_record:
+        return _paper_not_indexed(identifier, arxiv_record)
+    return _paper_not_found(identifier)
 
 
 async def _paper_payload(
@@ -1054,9 +1071,10 @@ async def get_paper(
     identifier for the same paper: an arXiv ID (2310.06825), a DOI, or an
     arXiv, DOI or OpenReview URL. Use this when the user names a specific paper
     or after a search. For an outside identifier that is not in Lacuna's ML/AI
-    corpus, the result is `found: false` with a note saying so. Start with the
-    default `context` view (summary, metadata, linked directions, resources, and
-    benchmarks) before requesting `fulltext`. When a result includes linked
+    corpus, the result is `found: false` with a note saying so; a paper Lacuna
+    has not fully indexed yet also returns its title, authors and abstract in
+    `arxiv_record`. Start with the default `context` view (summary, metadata,
+    linked directions, resources, and benchmarks) before requesting `fulltext`. When a result includes linked
     directions, resources, or benchmarks, follow up with get_direction or
     get_resource instead of re-searching.
 
@@ -1125,8 +1143,8 @@ async def get_paper(
     identifier = external_paper_identifier(artifact_id_or_url)
     if identifier is not None:
         resolved = await _resolve_external_paper(identifier)
-        if resolved is None:
-            return _paper_not_found(identifier)
+        if isinstance(resolved, dict):
+            return resolved
         artifact_id_or_url = resolved
     work_id = extract_work_page_id(artifact_id_or_url)
     if work_id is not None and normalized_view == "benchmarks":
@@ -2106,8 +2124,8 @@ async def get_paper_benchmarks(artifact_id_or_url: PaperRef) -> dict[str, Any]:
     identifier = external_paper_identifier(artifact_id_or_url)
     if identifier is not None:
         resolved = await _resolve_external_paper(identifier)
-        if resolved is None:
-            return _paper_not_found(identifier)
+        if isinstance(resolved, dict):
+            return resolved
         artifact_id_or_url = resolved
     work_id = extract_work_page_id(artifact_id_or_url)
     if work_id is not None:
