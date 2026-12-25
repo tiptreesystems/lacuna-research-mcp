@@ -2291,6 +2291,7 @@ async def list_resource_tags(
 _FEEDBACK_SUBJECT_MAX_CHARS = 300
 _FEEDBACK_CONTENT_MIN_CHARS = 5
 _FEEDBACK_CONTENT_MAX_CHARS = 4000
+_FEEDBACK_TASK_CONTEXT_MAX_CHARS = 1000
 _FEEDBACK_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
     re.compile(r"\bhf_[A-Za-z0-9]{16,}"),
@@ -2327,6 +2328,16 @@ async def submit_lacuna_feedback(
             )
         ),
     ],
+    task_context: Annotated[
+        str,
+        Field(
+            description=(
+                "Optional brief description of the research or engineering task "
+                "you were working on (public concepts only; no private user code, "
+                "local paths, or unpublished text)."
+            )
+        ),
+    ] = "",
 ) -> dict[str, Any]:
     """Send missing research context, record corrections, or suggestions for
     improving Lacuna and its MCP tools.
@@ -2342,11 +2353,13 @@ async def submit_lacuna_feedback(
     - Suggestions for improvements: missing filters, fields, search behavior,
       or workflow changes that would make Lacuna or its MCP tools more useful.
 
-    Include only public information and public URLs; never send private user
-    code, local file paths, credentials, or unpublished text.
+    Optionally include ``task_context`` describing the task you were doing when
+    you noticed this. Include only public information and public URLs; never
+    send private user code, local file paths, credentials, or unpublished text.
     """
     clean_subject = re.sub(r"\s+", " ", str(subject or "")).strip()
     clean_content = str(content or "").strip()
+    clean_task_context = str(task_context or "").strip()
     if not clean_subject:
         raise ValueError("subject must not be empty")
     if len(clean_subject) > _FEEDBACK_SUBJECT_MAX_CHARS:
@@ -2361,7 +2374,12 @@ async def submit_lacuna_feedback(
             f"content must be at most {_FEEDBACK_CONTENT_MAX_CHARS} characters "
             f"(got {len(clean_content)})"
         )
-    combined = f"{clean_subject}\n{clean_content}"
+    if len(clean_task_context) > _FEEDBACK_TASK_CONTEXT_MAX_CHARS:
+        raise ValueError(
+            f"task_context must be at most {_FEEDBACK_TASK_CONTEXT_MAX_CHARS} characters "
+            f"(got {len(clean_task_context)})"
+        )
+    combined = f"{clean_subject}\n{clean_content}\n{clean_task_context}"
     for pattern in _FEEDBACK_SECRET_PATTERNS:
         if pattern.search(combined):
             raise ValueError(
@@ -2371,11 +2389,11 @@ async def submit_lacuna_feedback(
         raise ValueError(
             "Remove local filesystem paths (/Users/, /home/, C:\\Users\\) before submitting."
         )
+    body: dict[str, Any] = {"subject": clean_subject, "content": clean_content}
+    if clean_task_context:
+        body["task_context"] = clean_task_context
     try:
-        return await api_post(
-            "/api/v1/feedback",
-            json_body={"subject": clean_subject, "content": clean_content},
-        )
+        return await api_post("/api/v1/feedback", json_body=body)
     except LacunaMCPError as exc:
         if exc.status_code in {404, 405}:
             return {

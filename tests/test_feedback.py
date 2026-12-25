@@ -50,6 +50,7 @@ async def test_submit_lacuna_feedback_posts_json_through_mcp(
                 {
                     "subject": "  Dao-AILab/flash-attention  ",
                     "content": "README.md also covers FlashAttention-2 (2307.08691).",
+                    "task_context": "Tracing FlashAttention kernels to their original papers.",
                 },
             )
 
@@ -62,6 +63,7 @@ async def test_submit_lacuna_feedback_posts_json_through_mcp(
             {
                 "subject": "Dao-AILab/flash-attention",
                 "content": "README.md also covers FlashAttention-2 (2307.08691).",
+                "task_context": "Tracing FlashAttention kernels to their original papers.",
             },
         )
     ]
@@ -90,18 +92,27 @@ async def test_submit_lacuna_feedback_handles_unreleased_server_gracefully(
 
 
 @pytest.mark.parametrize(
-    ("subject", "content", "expected"),
+    ("subject", "content", "task_context", "expected"),
     [
-        ("", "Valid feedback content", "subject must not be empty"),
-        ("x" * 301, "Valid feedback content", "at most 300"),
-        ("gsm8k", "ok", "at least 5"),
-        ("gsm8k", "x" * 4001, "at most 4000"),
-        ("gsm8k", "Token hf_1234567890abcdef123456 leaked", "credential"),
-        ("gsm8k", "See /Users/alice/project/run.py for logs", "local filesystem paths"),
+        ("", "Valid feedback content", "", "subject must not be empty"),
+        ("x" * 301, "Valid feedback content", "", "at most 300"),
+        ("gsm8k", "ok", "", "at least 5"),
+        ("gsm8k", "x" * 4001, "", "at most 4000"),
+        ("gsm8k", "Valid feedback content", "x" * 1001, "at most 1000"),
+        ("gsm8k", "Token hf_1234567890abcdef123456 leaked", "", "credential"),
+        ("gsm8k", "See /Users/alice/project/run.py for logs", "", "local filesystem paths"),
+        (
+            "gsm8k",
+            "Valid feedback content",
+            "Running /Users/alice/eval.py",
+            "local filesystem paths",
+        ),
     ],
 )
 async def test_submit_lacuna_feedback_validation_rejects_bad_inputs(
-    subject: str, content: str, expected: str
+    subject: str, content: str, task_context: str, expected: str
 ) -> None:
     with pytest.raises(ValueError, match=expected):
-        await tools.submit_lacuna_feedback(subject=subject, content=content)
+        await tools.submit_lacuna_feedback(
+            subject=subject, content=content, task_context=task_context
+        )
