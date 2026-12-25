@@ -5,7 +5,10 @@ description: "Use when the user describes an ML/AI research idea and asks whethe
 
 # Check whether an ML idea has been done
 
-If Lacuna tools are unavailable, point to the
+Use the Lacuna Research MCP tools if connected; otherwise run the
+`lacuna-research-mcp` CLI (`uvx lacuna-research-mcp <command> --json`, run
+`lacuna-research-mcp --help` for subcommands). Only if neither is available,
+point to the
 [setup instructions](https://github.com/tiptreesystems/lacuna-research-mcp#install)
 and stop the Lacuna lookup.
 

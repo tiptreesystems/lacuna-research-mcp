@@ -5,7 +5,10 @@ description: "Use when the user wants code, datasets, models, benchmarks or demo
 
 # Find code, datasets and models with Lacuna
 
-If Lacuna tools are unavailable, point to the
+Use the Lacuna Research MCP tools if connected; otherwise run the
+`lacuna-research-mcp` CLI (`uvx lacuna-research-mcp <command> --json`, run
+`lacuna-research-mcp --help` for subcommands). Only if neither is available,
+point to the
 [setup instructions](https://github.com/tiptreesystems/lacuna-research-mcp#install)
 and stop the Lacuna lookup.
 
@@ -15,7 +18,7 @@ Pick one route.
 
 **Resources for a paper.** Pass an arXiv ID, DOI, arXiv/DOI/OpenReview/Lacuna URL, or artifact ID (`art_...`) directly to `get_paper`. With only a title, run one `search_lacuna(search_type="paper", query=<exact title>)` first, then call `get_paper` on the matching result's id. The default `view="context"` lists linked resources. Call `get_resource` on the ones the user asked about for the summary, license, provider metrics, and README excerpt (or `view="readme"` / `view="tree"` / `view="file"` / `view="search"` when needed). Do not run a resource search for a paper you have already fetched.
 
-**A known repository, model, dataset, or benchmark.** Pass a GitHub or Hugging Face `owner/repo` slug, repository/dataset URL, or benchmark name directly to `get_resource`. For benchmark discovery by task or modality, call `search_benchmarks`.
+**A known repository, model, dataset, or benchmark.** Pass a GitHub or Hugging Face `owner/repo` slug, repository/dataset URL, or benchmark name directly to `get_resource`. If provenance (`publications`) is the goal and direct lookup returns no linked papers, also run `search_lacuna(search_type="resource", query=<owner/repo or name>)` to check for an older renamed alias record that holds the paper links. For benchmark discovery by task or modality, call `search_benchmarks`.
 
 **Resources for a topic, task or method.** Call `search_lacuna(search_type="resource", query=<topic>)`. Narrow with `resource_kind` (`codebase`, `dataset`, `model`, `demo`, or `benchmark`; one value or a list) and `provider` (`github`, `huggingface`, or `zenodo`) when the user asked for one kind or host. Resource search takes no date bounds, venue filter, or year sorting; leave those out. Run at most three resource searches: the topic, then one or two clearly different angles. Do not loop on paraphrases, and report what Lacuna has linked.
 

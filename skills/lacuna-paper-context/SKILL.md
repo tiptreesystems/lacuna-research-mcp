@@ -5,7 +5,10 @@ description: "Use when the user gives an ML/AI paper (arXiv ID or URL, DOI, Open
 
 # Read an ML paper in context with Lacuna
 
-If Lacuna tools are unavailable, point to the
+Use the Lacuna Research MCP tools if connected; otherwise run the
+`lacuna-research-mcp` CLI (`uvx lacuna-research-mcp <command> --json`, run
+`lacuna-research-mcp --help` for subcommands). Only if neither is available,
+point to the
 [setup instructions](https://github.com/tiptreesystems/lacuna-research-mcp#install)
 and stop the Lacuna lookup.
 

@@ -165,17 +165,36 @@ async def build_sota_table(
             raise ValueError(resource.get("message") or f"Benchmark {benchmark!r} was not found.")
 
         board = select_leaderboard(resource)
+        other_cohorts = [
+            " · ".join(
+                str(p)
+                for p in (
+                    c.get("metric_label") or c.get("metric_key"),
+                    c.get("split"),
+                    c.get("regime"),
+                )
+                if p
+            )
+            for c in (resource.get("leaderboards") or [])[1:]
+            if isinstance(c, dict)
+        ]
         benchmark_name = str(resource.get("title") or benchmark)
         audited_entries: list[dict[str, Any]] = []
         seen_papers: set[str] = set()
+        seen_method_scores: set[tuple[str, str]] = set()
 
         for row in board.get("scores") or []:
             if not isinstance(row, dict):
                 continue
             paper_id = row.get("paper_id") or row.get("paper")
-            if not paper_id or paper_id in seen_papers:
+            method_key = (
+                str(row.get("method") or row.get("model") or "").strip().lower(),
+                str(row.get("value")),
+            )
+            if not paper_id or str(paper_id) in seen_papers or method_key in seen_method_scores:
                 continue
             seen_papers.add(str(paper_id))
+            seen_method_scores.add(method_key)
 
             paper_bmks = await read(
                 "get_paper", artifact_id_or_url=str(paper_id), view="benchmarks"
@@ -232,6 +251,7 @@ async def build_sota_table(
                 "max_params_b": max_params_b,
                 "exclude_tool_assisted": exclude_tool_assisted,
             },
+            "other_cohorts": [c for c in other_cohorts if c],
         },
         "audited_entries": audited_entries,
         "tool_calls": calls,
@@ -262,12 +282,15 @@ def render_markdown_table(report: dict[str, Any]) -> str:
     lines.extend(
         [
             "",
-            "| Method | Score | Params | Paper | Code / Models | Verbatim Quote |",
-            "| --- | ---: | ---: | --- | --- | --- |",
+            "| Method | Score | Params | Protocol | Paper | Code / Models | Verbatim Quote |",
+            "| --- | ---: | ---: | --- | --- | --- | --- |",
         ]
     )
     for entry in report.get("audited_entries") or []:
         params = f"{entry['params_b']}B" if entry.get("params_b") is not None else ""
+        protocol = _cell(entry.get("protocol") or "")
+        if len(protocol) > 80:
+            protocol = protocol[:77] + "..."
         title = _cell(entry.get("paper_title"))
         year = f" ({entry['year']})" if entry.get("year") else ""
         url = entry.get("lacuna_url") or ""
@@ -276,17 +299,22 @@ def render_markdown_table(report: dict[str, Any]) -> str:
             f"[{_cell(r['title'])}]({r['url']})" for r in (entry.get("resources") or [])[:3]
         )
         quote = _cell(entry.get("source_quote") or "")
-        if len(quote) > 100:
-            quote = quote[:97] + "..."
+        if len(quote) > 140:
+            quote = quote[:137] + "..."
         lines.append(
             f"| {_cell(entry.get('method'))} | {_cell(entry.get('score'))} | {params} "
-            f"| {paper_col} | {res_links or 'none linked'} | {quote} |"
+            f"| {protocol} | {paper_col} | {res_links or 'none linked'} | {quote} |"
         )
+    other_cohorts = lb.get("other_cohorts") or []
+    if other_cohorts:
+        lines.extend(["", f"Other cohorts available: {', '.join(other_cohorts)}"])
     return "\n".join(lines)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter
+    )
     parser.add_argument("--benchmark", default="gsm8k")
     parser.add_argument("--task", default="")
     parser.add_argument("--metric", default="")
@@ -302,6 +330,8 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--max-papers", type=int, default=3)
     parser.add_argument("--format", choices=("auto", "json", "markdown"), default="auto")
+    parser.add_argument("--json", dest="format", action="store_const", const="json")
+    parser.add_argument("-m", "--markdown", dest="format", action="store_const", const="markdown")
     args = parser.parse_args()
 
     max_params = None if args.no_max_params else args.max_params_b
