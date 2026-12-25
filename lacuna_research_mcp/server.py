@@ -77,6 +77,8 @@ SERVER_INSTRUCTIONS = (
     "Full README and file text are served only for resources with a verified "
     "open-source or Creative Commons license; other resources return bounded "
     'previews or view="search" snippets and canonical links.'
+    "\n- Missing context, corrections, or tool suggestions: call "
+    "submit_lacuna_feedback with a subject and public, source-grounded content."
     "\n\nKeep calls small. Default views are compact; request a full view only "
     "when a field you need is missing. One well-phrased search is better than "
     "several paraphrases of it."
@@ -90,20 +92,24 @@ def _load_mcp_server() -> Any:
     return MCPServer
 
 
-def _read_only_tool_annotations(title: str) -> Any:
+_FEEDBACK_TOOLS = frozenset({"submit_lacuna_feedback"})
+
+
+def _tool_annotations(tool_name: str, title: str) -> Any:
     # Deferred import mirrors _load_mcp_server so a missing mcp dependency still
     # surfaces as a clear CLI error rather than an import failure at module load.
     from mcp.types import ToolAnnotations
 
-    # All tools issue GET requests against the Lacuna API: read-only,
-    # non-destructive, idempotent, and querying an external corpus (open world).
+    # Read tools issue GET requests against the Lacuna API; feedback tools submit
+    # non-destructive public notes to /api/v1/feedback.
     # These are advisory hints for MCP clients, not security enforcement. The
     # Claude directory reads the display name from annotations.title.
+    is_read_only = tool_name not in _FEEDBACK_TOOLS
     return ToolAnnotations(
         title=title,
-        readOnlyHint=True,
+        readOnlyHint=is_read_only,
         destructiveHint=False,
-        idempotentHint=True,
+        idempotentHint=is_read_only,
         openWorldHint=True,
     )
 
@@ -184,7 +190,7 @@ def create_mcp() -> Any:
         title = TOOL_TITLES[tool_func.__name__]
         app.tool(
             title=title,
-            annotations=_read_only_tool_annotations(title),
+            annotations=_tool_annotations(tool_func.__name__, title),
             meta=view_tool_meta(CARD_URI) if tool_func.__name__ in CARD_TOOLS else None,
         )(_with_tool_errors(tool_func))
     for tool_func in RETIRED_TOOL_FUNCTIONS:
