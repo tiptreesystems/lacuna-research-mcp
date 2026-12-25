@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
+import os
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
@@ -146,6 +148,7 @@ def build_cli_parser() -> argparse.ArgumentParser:
     search_p.add_argument("query", help="Search query")
     search_p.add_argument(
         "--type",
+        "--search-type",
         dest="search_type",
         default="all",
         help="Entity type (all, paper, cluster, author, venue, institution, hypothesis, resource)",
@@ -591,6 +594,88 @@ def _format_paper_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _format_schedule_markdown(payload: dict[str, Any]) -> str:
+    venue = payload.get("venue") or payload.get("venue_name") or "Conference"
+    year = payload.get("year") or ""
+    lines = [f"# {venue} {year} Schedule".strip()]
+    events = payload.get("events") or payload.get("results") or []
+    if events:
+        total = payload.get("total")
+        if total is not None:
+            lines.append(f"Showing {len(events)} of {total} matching events")
+        lines.extend(
+            ["", "| Event | Type | Hub | Day / Time | URL |", "| --- | --- | --- | --- | --- |"]
+        )
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            title = _cell(ev.get("title") or ev.get("name") or "")
+            etype = _cell(ev.get("event_type") or ev.get("type") or "")
+            hub = _cell(ev.get("hub") or ev.get("location") or "")
+            when = _cell(
+                " ".join(
+                    str(p) for p in (ev.get("day"), ev.get("start_time") or ev.get("time")) if p
+                )
+            )
+            url = ev.get("url") or ""
+            lines.append(f"| {title} | {etype} | {hub} | {when} | {url} |")
+        return "\n".join(lines)
+
+    program = payload.get("program") or []
+    if program:
+        for hub in program:
+            if not isinstance(hub, dict):
+                continue
+            lines.extend(["", f"## {hub.get('hub') or hub.get('name') or 'Hub'}"])
+            for day in hub.get("days") or []:
+                if not isinstance(day, dict):
+                    continue
+                lines.append(f"### {day.get('day') or day.get('date') or ''}")
+                for ev in day.get("events") or []:
+                    if isinstance(ev, dict):
+                        lines.append(
+                            f"- **{_cell(ev.get('title') or '')}** "
+                            f"({_cell(ev.get('event_type') or '')})"
+                        )
+        return "\n".join(lines)
+
+    lines.append("_No matching events returned._")
+    return "\n".join(lines)
+
+
+def _format_institution_markdown(payload: dict[str, Any]) -> str:
+    name = (
+        payload.get("name")
+        or payload.get("title")
+        or payload.get("institution_key")
+        or "Institution"
+    )
+    lines = [f"# {name}"]
+    if payload.get("url"):
+        lines.append(f"URL: {payload['url']}")
+    authors = payload.get("authors") or payload.get("top_authors") or []
+    if authors:
+        total = payload.get("authors_total") or payload.get("total")
+        heading = "## Authors" + (f" ({len(authors)} of {total})" if total is not None else "")
+        lines.extend(["", heading, "| Author | Papers | URL |", "| --- | ---: | --- |"])
+        for aut in authors[:30]:
+            if not isinstance(aut, dict):
+                continue
+            aname = _cell(aut.get("name") or aut.get("author_name") or aut.get("id") or "")
+            papers = _cell(aut.get("n_papers") or aut.get("paper_count") or "")
+            aurl = aut.get("url") or ""
+            lines.append(f"| {aname} | {papers} | {aurl} |")
+    directions = payload.get("top_directions") or payload.get("directions") or []
+    if directions:
+        lines.extend(["", "## Top directions"])
+        for d in directions[:15]:
+            if isinstance(d, dict):
+                dtitle = _cell(d.get("title") or d.get("name") or "")
+                durl = d.get("url") or ""
+                lines.append(f"- [{dtitle}]({durl})" if durl else f"- {dtitle}")
+    return "\n".join(lines)
+
+
 def format_markdown(command: str, payload: dict[str, Any]) -> str:
     """Render a Lacuna tool payload as concise terminal-friendly Markdown."""
     if payload.get("found") is False:
@@ -608,6 +693,10 @@ def format_markdown(command: str, payload: dict[str, Any]) -> str:
         return _format_benchmark_markdown(payload)
     if command == "paper":
         return _format_paper_markdown(payload)
+    if command == "schedule":
+        return _format_schedule_markdown(payload)
+    if command == "institution":
+        return _format_institution_markdown(payload)
 
     title = payload.get("title") or payload.get("name") or payload.get("id") or command
     lines = [f"# {title}"]
@@ -645,6 +734,9 @@ def run_cli(argv: Sequence[str]) -> None:
     args = parser.parse_args(list(argv))
     if not args.command or args.command == "serve":
         raise ValueError("run_cli expects a data subcommand")
+    if not os.environ.get("LACUNA_MCP_LOG_LEVEL"):
+        # Avoid printing client.py error logs on top of SystemExit(str(exc)).
+        logging.getLogger("lacuna_research_mcp.client").setLevel(logging.CRITICAL)
     try:
         configure_runtime_from_env()
         payload = asyncio.run(_run_with_cleanup(lambda: _dispatch_async(args)))

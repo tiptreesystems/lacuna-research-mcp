@@ -306,6 +306,46 @@ def test_leaderboard_and_paper_markdown_formatting() -> None:
     assert "IO-aware exact attention." in paper_md
     assert "Dao-AILab/flash-attention" in paper_md
 
+    sched_md = cli.format_markdown(
+        "schedule",
+        {
+            "venue": "NeurIPS",
+            "year": 2026,
+            "total": 1,
+            "events": [
+                {
+                    "title": "Physical World Model",
+                    "event_type": "workshop",
+                    "hub": "Atlanta",
+                    "day": "Sun Dec 13",
+                    "url": "https://lacuna.tiptreesystems.com/venue/neurips/2026/event/137568",
+                }
+            ],
+        },
+    )
+    assert "# NeurIPS 2026 Schedule" in sched_md
+    assert "Physical World Model" in sched_md
+    assert "```json" not in sched_md
+
+    inst_md = cli.format_markdown(
+        "institution",
+        {
+            "name": "Mila",
+            "url": "https://lacuna.tiptreesystems.com/institution/mila",
+            "authors_total": 435,
+            "authors": [
+                {
+                    "name": "Glen Berseth",
+                    "n_papers": 42,
+                    "url": "https://lacuna.tiptreesystems.com/author/glen-berseth",
+                }
+            ],
+        },
+    )
+    assert "# Mila" in inst_md
+    assert "Glen Berseth" in inst_md
+    assert "```json" not in inst_md
+
 
 @pytest.mark.parametrize(
     "exc",
