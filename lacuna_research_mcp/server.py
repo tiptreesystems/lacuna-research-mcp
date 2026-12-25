@@ -7,8 +7,9 @@ from contextlib import asynccontextmanager
 from functools import wraps
 from typing import Any
 
+from lacuna_research_mcp.cli import CLI_SUBCOMMANDS, build_cli_parser, run_cli
 from lacuna_research_mcp.client import close_http_client, configure_runtime_from_env
-from lacuna_research_mcp.config import PACKAGE_VERSION, log_level_from_env
+from lacuna_research_mcp.config import PACKAGE_NAME, PACKAGE_VERSION, log_level_from_env
 from lacuna_research_mcp.errors import LacunaMCPError
 from lacuna_research_mcp.prompts import PROMPT_FUNCTIONS, PROMPT_TITLES
 from lacuna_research_mcp.tools import RETIRED_TOOL_FUNCTIONS, TOOL_FUNCTIONS, TOOL_TITLES
@@ -219,7 +220,25 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    args = _parse_args(argv)
+    effective_argv = list(sys.argv[1:] if argv is None else argv)
+    if effective_argv:
+        first = effective_argv[0]
+        if first in {"-V", "--version"}:
+            print(f"{PACKAGE_NAME} {PACKAGE_VERSION}")
+            return
+        if first in {"-h", "--help"}:
+            build_cli_parser().print_help()
+            return
+        if first == "serve":
+            effective_argv = effective_argv[1:]
+        elif first in CLI_SUBCOMMANDS:
+            unsupported = _unsupported_python_message()
+            if unsupported is not None:
+                raise SystemExit(unsupported)
+            run_cli(effective_argv)
+            return
+
+    args = _parse_args(effective_argv)
     unsupported = _unsupported_python_message()
     if unsupported is not None:
         raise SystemExit(unsupported)
