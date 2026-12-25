@@ -1885,8 +1885,10 @@ def _leaderboard(
     page_points = scored[:limit] if server_paged else scored[offset : offset + limit]
     if offset > 0:
         result["scores_offset"] = offset
-    next_off = cohort.get("next_points_offset") if server_paged else (
-        offset + len(page_points) if offset + len(page_points) < len(scored) else None
+    next_off = (
+        cohort.get("next_points_offset")
+        if server_paged
+        else (offset + len(page_points) if offset + len(page_points) < len(scored) else None)
     )
     if next_off is not None:
         result["next_scores_offset"] = next_off
@@ -2026,7 +2028,9 @@ async def _benchmark_resource(
     other_headings = (
         list(other_from_server[:_OTHER_LEADERBOARDS_MAX])
         if other_from_server and not filters
-        else [_leaderboard_heading(cohort) for cohort in remaining_cohorts[:_OTHER_LEADERBOARDS_MAX]]
+        else [
+            _leaderboard_heading(cohort) for cohort in remaining_cohorts[:_OTHER_LEADERBOARDS_MAX]
+        ]
     )
     other_total = (
         len(other_from_server) if (other_from_server and not filters) else len(remaining_cohorts)
@@ -2200,7 +2204,9 @@ async def get_author_papers(
             raise
         resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
         if resolved_id is None:
-            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+            return _entity_not_found_candidates(
+                author_id, entity_label="author", candidates=candidates
+            )
         payload = await api_payload(
             f"/api/v1/authors/{path_segment(resolved_id)}/papers",
             params={"limit": limit, "offset": offset},
@@ -2233,7 +2239,9 @@ async def get_author_directions(
             raise
         resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
         if resolved_id is None:
-            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+            return _entity_not_found_candidates(
+                author_id, entity_label="author", candidates=candidates
+            )
         payload = await api_payload(
             f"/api/v1/authors/{path_segment(resolved_id)}/directions",
             params={"limit": limit, "offset": offset},
@@ -2290,7 +2298,9 @@ async def get_author_context(
             raise
         resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
         if resolved_id is None:
-            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+            return _entity_not_found_candidates(
+                author_id, entity_label="author", candidates=candidates
+            )
         payload = await api_payload(
             f"/api/v1/context/author/{path_segment(resolved_id)}",
             params=params,
@@ -2323,7 +2333,9 @@ async def get_author_neighbors(
             raise
         resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
         if resolved_id is None:
-            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+            return _entity_not_found_candidates(
+                author_id, entity_label="author", candidates=candidates
+            )
         payload = await api_payload(
             f"/api/v1/authors/{path_segment(resolved_id)}/neighbors",
             params={"limit": limit, "offset": offset},

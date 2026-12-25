@@ -21,14 +21,21 @@ def test_prefixed_external_resource_refs_accept_all_common_prefixes() -> None:
 async def test_resource_symbols_and_config_views(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[str, dict[str, Any] | None]] = []
 
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         seen.append((path, params))
         return {"id": "art_liger", "symbols": []}
 
     monkeypatch.setattr(tools, "api_payload", fake_api_payload)
 
     await tools.get_resource(
-        "art_liger", view="symbols", path="src/liger_kernel", query="CrossEntropy", limit=25, offset=5
+        "art_liger",
+        view="symbols",
+        path="src/liger_kernel",
+        query="CrossEntropy",
+        limit=25,
+        offset=5,
     )
     await tools.get_resource("art_liger", view="config")
 
@@ -44,7 +51,9 @@ async def test_resource_symbols_and_config_views(monkeypatch: pytest.MonkeyPatch
 async def test_benchmark_views_overview_scores_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[str, dict[str, Any] | None]] = []
 
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         seen.append((path, params))
         return {
             "benchmark": {"id": "bmk_coco", "name": "COCO", "url": "/benchmark/coco"},
@@ -69,7 +78,9 @@ async def test_benchmark_views_overview_scores_baseline(monkeypatch: pytest.Monk
 async def test_direction_papers_forwards_filters_and_sort(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
 
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         assert path == "/api/v1/clusters/42/papers"
         captured.update(params or {})
         return {"papers": [], "total": 0}
@@ -105,7 +116,9 @@ async def test_author_context_profile_view_and_name_fallback(
 ) -> None:
     seen: list[tuple[str, dict[str, Any] | None]] = []
 
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         seen.append((path, params))
         if path == "/api/v1/context/author/Chelsea%20Finn":
             raise LacunaMCPError("404", status_code=404, detail="Author not found")
@@ -130,7 +143,9 @@ async def test_conference_schedule_views_overview_sessions_papers(
 ) -> None:
     seen_views: list[str] = []
 
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         assert path == "/api/v1/venues/neurips/2026/schedule"
         assert params is not None
         seen_views.append(params["view"])
@@ -147,7 +162,9 @@ async def test_conference_schedule_views_overview_sessions_papers(
 async def test_benchmark_compact_preserves_scores_total_and_offset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         return {
             "benchmark": {"id": "bmk_coco", "name": "COCO", "url": "/benchmark/coco"},
             "cohorts": [
@@ -183,7 +200,9 @@ async def test_schedule_forwards_include_breaks_and_direction_multi_venue(
 ) -> None:
     seen: list[tuple[str, dict[str, Any] | None]] = []
 
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         seen.append((path, params))
         return {"events": [], "papers": [], "total": 0}
 
@@ -201,7 +220,9 @@ async def test_schedule_forwards_include_breaks_and_direction_multi_venue(
 async def test_author_and_institution_preserve_canonical_id_on_direct_200(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def fake_api_payload(
+        path: str, *, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         if "/authors/" in path:
             return {"author_id": "aut_cfinn123", "papers": [], "papers_total": 0}
         if "/context/author/" in path:
