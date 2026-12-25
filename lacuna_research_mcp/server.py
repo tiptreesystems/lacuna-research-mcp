@@ -105,7 +105,7 @@ def _tool_annotations(tool_name: str, title: str) -> Any:
     from mcp.types import ToolAnnotations
 
     # Read tools issue GET requests against the Lacuna API; note tools submit
-    # non-destructive public notes to /api/v1/notes.
+    # non-destructive notes to /api/v1/notes.
     # These are advisory hints for MCP clients, not security enforcement. The
     # Claude directory reads the display name from annotations.title.
     is_read_only = tool_name not in _NOTE_TOOLS

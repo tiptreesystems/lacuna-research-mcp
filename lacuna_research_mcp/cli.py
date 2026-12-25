@@ -39,6 +39,7 @@ DATA_SUBCOMMANDS = frozenset(
         "venue",
         "institution",
         "schedule",
+        "note",
     }
 )
 CLI_SUBCOMMANDS = DATA_SUBCOMMANDS | {"serve"}
@@ -311,6 +312,17 @@ def build_cli_parser() -> argparse.ArgumentParser:
     sched_p.add_argument("--include-breaks", action="store_true", help="Include breaks in program")
     _add_output_args(sched_p)
 
+    note_p = subparsers.add_parser(
+        "note",
+        help="Leave a research note, caveat, missing link, or tool suggestion for Lacuna",
+    )
+    note_p.add_argument("subject", help="Paper/resource/benchmark ID or URL, or tool/feature name")
+    note_p.add_argument("content", help="Source-grounded note, caveat, missing link, or suggestion")
+    note_p.add_argument(
+        "--task-context", default="", help="Optional brief description of your task"
+    )
+    _add_output_args(note_p)
+
     return parser
 
 
@@ -464,6 +476,12 @@ async def _dispatch_async(args: argparse.Namespace) -> dict[str, Any]:
             offset=args.offset,
             view=args.view,
             include_breaks=args.include_breaks,
+        )
+    if cmd == "note":
+        return await tools.submit_lacuna_note(
+            subject=args.subject,
+            content=args.content,
+            task_context=args.task_context,
         )
     raise ValueError(f"Unknown CLI command: {cmd!r}")
 

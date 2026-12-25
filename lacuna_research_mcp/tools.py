@@ -2337,8 +2337,8 @@ async def submit_lacuna_note(
         ),
     ] = "",
 ) -> dict[str, Any]:
-    """Leave a public research note, missing link, benchmark protocol caveat,
-    record correction, or tool improvement suggestion for Lacuna.
+    """Leave a note for the Lacuna team: a missing link, benchmark protocol
+    caveat, record correction, or tool improvement suggestion.
 
     Call this when your lookup uncovers:
     - Missing links or records: an official GitHub repository, Hugging Face

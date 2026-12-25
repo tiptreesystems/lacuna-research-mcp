@@ -308,7 +308,7 @@ uvx lacuna-research-mcp resource Dao-AILab/flash-attention --view readme
 uvx lacuna-research-mcp schedule --venue neurips --year 2026 --query "attention"
 ```
 
-Available subcommands: `search`, `benchmarks`, `leaderboard`, `paper`, `resource`, `direction`, `hypothesis`, `author`, `venue`, `institution`, `schedule`, and `serve`. Run `uvx lacuna-research-mcp <command> --help` for flags.
+Available subcommands: `search`, `benchmarks`, `leaderboard`, `paper`, `resource`, `direction`, `hypothesis`, `author`, `venue`, `institution`, `schedule`, `note`, and `serve`. Run `uvx lacuna-research-mcp <command> --help` for flags.
 
 ## Research skills
 
@@ -402,6 +402,8 @@ Full paper text (`get_paper(..., view="fulltext")`) is served only for works car
   `get_author_context(…, view="context")`, `get_author_papers`, `get_author_directions`, and `get_author_neighbors`. Start with `get_author_context`, which defaults to the compact agent-oriented view (capped papers plus a readable `impact_directions` list instead of raw `impact_clusters` telemetry). Use the dedicated papers, directions, and neighbors tools to page through those collections without repeating the author context. `view="full"` returns the server-bounded full-shape context (collections remain capped at 100). Pass `include_neighbors=true` to explicitly include similar authors; this may add significant server latency.
 - Venue and institution tools:
   `get_venue_context(…, view="context")`, `get_institution_context(…, view="context")`, `get_institution_authors`. Context tools default to compact (capped lists, duplicated blocks dropped; venue keeps a recent-activity slice that always includes the requested `year`). Use `get_institution_authors` to page through an institution's complete author list.
+- `submit_lacuna_note(subject, content, task_context="")`
+  Leave a note for the Lacuna team when a lookup uncovers an unlinked repo/model/paper, a benchmark protocol caveat, duplicate records, or a missing filter/field in Lacuna's tools. Send public facts and URLs only; never include private user code, local paths, or credentials.
 
 ## Wrapped APIs
 
@@ -421,6 +423,7 @@ Full paper text (`get_paper(..., view="fulltext")`) is served only for works car
 | `get_venue_context(venue_key_or_url, year, view="context")` | `view="context"` → `GET /api/v1/context/venue/{vkey}[/{year}]?view=compact`; `view="full"` → same route without `view` |
 | `get_institution_context(institution_key_or_url, view="context")` | `view="context"` → `GET /api/v1/context/institution/{ikey}?view=compact`; `view="full"` → same route without `view` |
 | `get_institution_authors(institution_key_or_url, limit=50, offset=0)` | `GET /api/v1/institutions/{ikey}/authors` |
+| `submit_lacuna_note(subject, content, task_context="")` | `POST /api/v1/notes` |
 
 For id-or-URL arguments, pass either the raw id returned by `search_lacuna` or the corresponding Lacuna page URL. The MCP normalizes Lacuna-relative `url` and `*_url` fields to absolute URLs, and it also absolutifies Lacuna links (including `/resource/...` pages) inside fields named `summary_markdown`, `article_markdown`, `markdown`, `content`, or `description`.
 
@@ -474,7 +477,7 @@ The server is a thin MCP adapter over Lacuna's HTTP API. The implementation is s
 - `lacuna_research_mcp/tools.py`
   MCP tool functions. Each tool normalizes its inputs, calls the matching Lacuna API endpoint through the shared client helpers, and returns JSON-compatible data.
 - `lacuna_research_mcp/client.py`
-  Runtime HTTP access to Lacuna: the event-loop-bound `httpx.AsyncClient`, retry handling, error wrapping, JSON parsing, URL normalization on responses, and `api_get`/`api_object`/`api_payload`.
+  Runtime HTTP access to Lacuna: the event-loop-bound `httpx.AsyncClient`, retry handling, error wrapping, JSON parsing, URL normalization on responses, and `api_get`/`api_object`/`api_payload`/`api_post`.
 - `lacuna_research_mcp/config.py`
   Runtime constants, `RuntimeConfig`, package user-agent construction, and environment parsing.
 - `lacuna_research_mcp/ids.py`
