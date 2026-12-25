@@ -121,12 +121,12 @@ def test_create_mcp_resolves_runtime_config_and_registers_tools(
     assert fake_mcp.tool_titles[:listed_count] == [
         tools.TOOL_TITLES[f.__name__] for f in tools.TOOL_FUNCTIONS
     ]
-    # Read-only GET tools carry readOnlyHint=True; feedback submission carries readOnlyHint=False.
+    # Read-only GET tools carry readOnlyHint=True; note submission carries readOnlyHint=False.
     listed_annotations = fake_mcp.tool_annotations[:listed_count]
     assert [a.title for a in listed_annotations] == fake_mcp.tool_titles[:listed_count]
     assert all(not a.destructive_hint for a in listed_annotations)
     for func, ann in zip(tools.TOOL_FUNCTIONS, listed_annotations, strict=True):
-        expected_read_only = func.__name__ != "submit_lacuna_feedback"
+        expected_read_only = func.__name__ != "submit_lacuna_note"
         assert ann.read_only_hint is expected_read_only
         assert ann.idempotent_hint is expected_read_only
     assert (
@@ -202,7 +202,7 @@ async def test_create_mcp_exposes_instructions_and_read_only_annotations() -> No
     for tool in listed:
         assert tool.title == tools.TOOL_TITLES[tool.name]
         assert tool.annotations is not None
-        expected_read_only = tool.name != "submit_lacuna_feedback"
+        expected_read_only = tool.name != "submit_lacuna_note"
         assert tool.annotations.read_only_hint is expected_read_only
         assert tool.annotations.destructive_hint is False
         assert tool.annotations.idempotent_hint is expected_read_only

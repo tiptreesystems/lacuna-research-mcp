@@ -2288,11 +2288,11 @@ async def list_resource_tags(
     return await api_payload("/api/v1/tags", params=params)
 
 
-_FEEDBACK_SUBJECT_MAX_CHARS = 300
-_FEEDBACK_CONTENT_MIN_CHARS = 5
-_FEEDBACK_CONTENT_MAX_CHARS = 4000
-_FEEDBACK_TASK_CONTEXT_MAX_CHARS = 1000
-_FEEDBACK_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+_NOTE_SUBJECT_MAX_CHARS = 300
+_NOTE_CONTENT_MIN_CHARS = 5
+_NOTE_CONTENT_MAX_CHARS = 4000
+_NOTE_TASK_CONTEXT_MAX_CHARS = 1000
+_NOTE_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
     re.compile(r"\bhf_[A-Za-z0-9]{16,}"),
     re.compile(r"\bghp_[A-Za-z0-9]{16,}"),
@@ -2301,17 +2301,15 @@ _FEEDBACK_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bAIza[0-9A-Za-z_-]{20,}"),
     re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{16,}"),
 )
-_FEEDBACK_LOCAL_PATH_RE = re.compile(
-    r"(?:^|[\s(\"'`])(?:/Users/|/home/|C:\\Users\\)[A-Za-z0-9._-]+"
-)
+_NOTE_LOCAL_PATH_RE = re.compile(r"(?:^|[\s(\"'`])(?:/Users/|/home/|C:\\Users\\)[A-Za-z0-9._-]+")
 
 
-async def submit_lacuna_feedback(
+async def submit_lacuna_note(
     subject: Annotated[
         str,
         Field(
             description=(
-                "What this is about: a Lacuna URL or ID, arXiv ID, DOI, GitHub or "
+                "What this note is about: a Lacuna URL or ID, arXiv ID, DOI, GitHub or "
                 "Hugging Face owner/repo, benchmark name, or the MCP tool or feature "
                 "you have a suggestion for."
             )
@@ -2339,10 +2337,10 @@ async def submit_lacuna_feedback(
         ),
     ] = "",
 ) -> dict[str, Any]:
-    """Send missing research context, record corrections, or suggestions for
-    improving Lacuna and its MCP tools.
+    """Leave a public research note, missing link, benchmark protocol caveat,
+    record correction, or tool improvement suggestion for Lacuna.
 
-    Use this to share:
+    Call this when your lookup uncovers:
     - Missing links or records: an official GitHub repository, Hugging Face
       model or dataset, accepted conference version, or public ML paper that
       Lacuna has not linked or indexed yet.
@@ -2351,41 +2349,40 @@ async def submit_lacuna_feedback(
       details, duplicate records, or metadata corrections, naming the public
       URL, paper section, table, or repository path that supports it.
     - Suggestions for improvements: missing filters, fields, search behavior,
-      or workflow changes that would make Lacuna or its MCP tools more useful.
+      or workflow changes that would have made your task faster or more
+      accurate.
 
-    Optionally include ``task_context`` describing the task you were doing when
-    you noticed this. Include only public information and public URLs; never
-    send private user code, local file paths, credentials, or unpublished text.
+    Include ``task_context`` describing what you were trying to do. Send public
+    facts and public URLs only; never include private user code, local file
+    paths, credentials, or unpublished text.
     """
     clean_subject = re.sub(r"\s+", " ", str(subject or "")).strip()
     clean_content = str(content or "").strip()
     clean_task_context = str(task_context or "").strip()
     if not clean_subject:
         raise ValueError("subject must not be empty")
-    if len(clean_subject) > _FEEDBACK_SUBJECT_MAX_CHARS:
+    if len(clean_subject) > _NOTE_SUBJECT_MAX_CHARS:
         raise ValueError(
-            f"subject must be at most {_FEEDBACK_SUBJECT_MAX_CHARS} characters "
+            f"subject must be at most {_NOTE_SUBJECT_MAX_CHARS} characters "
             f"(got {len(clean_subject)})"
         )
-    if len(clean_content) < _FEEDBACK_CONTENT_MIN_CHARS:
-        raise ValueError(f"content must be at least {_FEEDBACK_CONTENT_MIN_CHARS} characters")
-    if len(clean_content) > _FEEDBACK_CONTENT_MAX_CHARS:
+    if len(clean_content) < _NOTE_CONTENT_MIN_CHARS:
+        raise ValueError(f"content must be at least {_NOTE_CONTENT_MIN_CHARS} characters")
+    if len(clean_content) > _NOTE_CONTENT_MAX_CHARS:
         raise ValueError(
-            f"content must be at most {_FEEDBACK_CONTENT_MAX_CHARS} characters "
+            f"content must be at most {_NOTE_CONTENT_MAX_CHARS} characters "
             f"(got {len(clean_content)})"
         )
-    if len(clean_task_context) > _FEEDBACK_TASK_CONTEXT_MAX_CHARS:
+    if len(clean_task_context) > _NOTE_TASK_CONTEXT_MAX_CHARS:
         raise ValueError(
-            f"task_context must be at most {_FEEDBACK_TASK_CONTEXT_MAX_CHARS} characters "
+            f"task_context must be at most {_NOTE_TASK_CONTEXT_MAX_CHARS} characters "
             f"(got {len(clean_task_context)})"
         )
     combined = f"{clean_subject}\n{clean_content}\n{clean_task_context}"
-    for pattern in _FEEDBACK_SECRET_PATTERNS:
+    for pattern in _NOTE_SECRET_PATTERNS:
         if pattern.search(combined):
-            raise ValueError(
-                "Remove credential or API token strings from feedback before submitting."
-            )
-    if _FEEDBACK_LOCAL_PATH_RE.search(combined):
+            raise ValueError("Remove credential or API token strings from note before submitting.")
+    if _NOTE_LOCAL_PATH_RE.search(combined):
         raise ValueError(
             "Remove local filesystem paths (/Users/, /home/, C:\\Users\\) before submitting."
         )
@@ -2393,13 +2390,13 @@ async def submit_lacuna_feedback(
     if clean_task_context:
         body["task_context"] = clean_task_context
     try:
-        return await api_post("/api/v1/feedback", json_body=body)
+        return await api_post("/api/v1/notes", json_body=body)
     except LacunaMCPError as exc:
         if exc.status_code in {404, 405}:
             return {
                 "recorded": False,
                 "subject": clean_subject,
-                "message": "This Lacuna server does not accept feedback submissions yet.",
+                "message": "This Lacuna server does not accept notes yet.",
             }
         raise
 
@@ -2420,7 +2417,7 @@ TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
     get_venue_context,
     get_institution_context,
     get_institution_authors,
-    submit_lacuna_feedback,
+    submit_lacuna_note,
 )
 
 # Tools that other tools now cover. Clients that saved an earlier tool list can
@@ -2449,5 +2446,5 @@ TOOL_TITLES: dict[str, str] = {
     "get_venue_context": "Get Venue",
     "get_institution_context": "Get Institution",
     "get_institution_authors": "List Institution Authors",
-    "submit_lacuna_feedback": "Send Feedback or Research Context",
+    "submit_lacuna_note": "Leave Research Note or Suggestion",
 }

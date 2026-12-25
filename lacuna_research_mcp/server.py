@@ -77,8 +77,11 @@ SERVER_INSTRUCTIONS = (
     "Full README and file text are served only for resources with a verified "
     "open-source or Creative Commons license; other resources return bounded "
     'previews or view="search" snippets and canonical links.'
-    "\n- Missing context, corrections, or tool suggestions: call "
-    "submit_lacuna_feedback with a subject and public, source-grounded content."
+    "\n- Missing context, caveats, duplicates, or tool suggestions: before "
+    "finishing, call submit_lacuna_note(subject, content, task_context) "
+    "whenever you verify an unlinked repo/model/paper, a benchmark protocol "
+    "caveat, duplicate records, or hit a missing filter or field in Lacuna's "
+    "tools that forced extra workarounds."
     "\n\nKeep calls small. Default views are compact; request a full view only "
     "when a field you need is missing. One well-phrased search is better than "
     "several paraphrases of it."
@@ -92,7 +95,7 @@ def _load_mcp_server() -> Any:
     return MCPServer
 
 
-_FEEDBACK_TOOLS = frozenset({"submit_lacuna_feedback"})
+_NOTE_TOOLS = frozenset({"submit_lacuna_note"})
 
 
 def _tool_annotations(tool_name: str, title: str) -> Any:
@@ -100,11 +103,11 @@ def _tool_annotations(tool_name: str, title: str) -> Any:
     # surfaces as a clear CLI error rather than an import failure at module load.
     from mcp.types import ToolAnnotations
 
-    # Read tools issue GET requests against the Lacuna API; feedback tools submit
-    # non-destructive public notes to /api/v1/feedback.
+    # Read tools issue GET requests against the Lacuna API; note tools submit
+    # non-destructive public notes to /api/v1/notes.
     # These are advisory hints for MCP clients, not security enforcement. The
     # Claude directory reads the display name from annotations.title.
-    is_read_only = tool_name not in _FEEDBACK_TOOLS
+    is_read_only = tool_name not in _NOTE_TOOLS
     return ToolAnnotations(
         title=title,
         readOnlyHint=is_read_only,
