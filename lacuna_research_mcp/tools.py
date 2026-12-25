@@ -156,10 +156,25 @@ def _normalize_ranking_profile(ranking_profile: str | None, search_type: str) ->
     raise ValueError(f"Invalid ranking_profile {ranking_profile!r}. Valid values: {valid_values}")
 
 
+_SORT_ALIASES: dict[str, str] = {
+    "date": "year_desc",
+    "newest": "year_desc",
+    "recent": "year_desc",
+    "published_date": "year_desc",
+    "date_desc": "year_desc",
+    "oldest": "year_asc",
+    "date_asc": "year_asc",
+    "default": "relevance",
+    "best": "relevance",
+    "score": "relevance",
+}
+
+
 def _normalize_sort(sort: str | None) -> str:
     value = "" if sort is None else str(sort).strip().lower()
     if not value:
         return "relevance"
+    value = _SORT_ALIASES.get(value, value)
     if value in _SEARCH_SORTS:
         return value
     valid_values = ", ".join(sorted(_SEARCH_SORTS))
@@ -171,6 +186,7 @@ def _normalize_fields(fields: str | None, search_type: str) -> str | None:
     if not value:
         return None
     parts: list[str] = []
+    seen_fields: set[str] = set()
     for raw_part in value.split(","):
         part = raw_part.strip()
         if not part:
@@ -179,45 +195,46 @@ def _normalize_fields(fields: str | None, search_type: str) -> str | None:
         if not sep:
             field, weight_raw = weight_raw, ""
         field = field.strip().lower()
+        if field == "names":
+            field = "name"
+        elif field == "titles":
+            field = "title"
+        if sep:
+            weight_raw = weight_raw.strip()
+            try:
+                weight = float(weight_raw)
+            except ValueError:
+                weight = math.nan
+            if not math.isfinite(weight) or weight <= 0:
+                raise ValueError(
+                    f"Invalid fields entry {part!r}: weight must be a finite "
+                    "positive number; the server would silently fall back to a "
+                    "default weight."
+                )
+            if weight > _SEARCH_FIELD_MAX_WEIGHT:
+                raise ValueError(
+                    f"Invalid fields entry {part!r}: weight must be <= "
+                    f"{_SEARCH_FIELD_MAX_WEIGHT:g}; the server would silently cap it."
+                )
         supported_types = _SEARCH_FIELD_TYPES.get(field)
         if supported_types is None:
-            valid_values = ", ".join(sorted(_SEARCH_FIELDS))
-            raise ValueError(
-                f"Invalid fields entry {part!r}: unknown search field "
-                f"{field or part!r}; the server would silently drop it. "
-                f"Valid fields: {valid_values}"
-            )
-        # search_type "all" spans every document type, so any field applies.
-        if search_type != "all" and search_type not in supported_types:
-            supported = ", ".join(sorted(supported_types))
-            raise ValueError(
-                f"Invalid fields entry {part!r}: field {field!r} does not exist "
-                f"on search_type {search_type!r} documents; the server would "
-                "match nothing on that field and silently fall back to "
-                f"substring/title ranking. Field {field!r} applies to: {supported}."
-            )
-        if not sep:
-            parts.append(field)
+            # Drop unknown field names rather than hard-failing when callers guess.
             continue
-        weight_raw = weight_raw.strip()
-        try:
-            weight = float(weight_raw)
-        except ValueError:
-            weight = math.nan
-        if not math.isfinite(weight) or weight <= 0:
-            raise ValueError(
-                f"Invalid fields entry {part!r}: weight must be a finite "
-                "positive number; the server would silently fall back to a "
-                "default weight."
-            )
-        if weight > _SEARCH_FIELD_MAX_WEIGHT:
-            raise ValueError(
-                f"Invalid fields entry {part!r}: weight must be <= "
-                f"{_SEARCH_FIELD_MAX_WEIGHT:g}; the server would silently cap it."
-            )
-        parts.append(f"{field}^{weight_raw}")
+        if search_type != "all" and search_type not in supported_types:
+            # Map natural cross-type aliases (name <-> title) instead of rejecting.
+            if field == "name" and search_type in _SEARCH_FIELD_TYPES["title"]:
+                field = "title"
+            elif field == "title" and search_type in _SEARCH_FIELD_TYPES["name"]:
+                field = "name"
+            else:
+                continue
+        if field in seen_fields:
+            continue
+        seen_fields.add(field)
+        parts.append(f"{field}^{weight_raw}" if sep else field)
     if not parts:
-        raise ValueError(f"Invalid fields {fields!r}: no field names found.")
+        # All requested fields were cross-type/unapplicable; fall back to default fields.
+        return None
     return ",".join(parts)
 
 
@@ -240,6 +257,9 @@ _DIRECTION_VIEW_ROUTES: dict[str, str] = {
 
 _RESOURCE_VIEW_ROUTES: dict[str, str] = {
     "context": "/api/v1/resources/{resource_id}/context",
+    "overview": "/api/v1/resources/{resource_id}/context",
+    "symbols": "/api/v1/resources/{resource_id}/symbols",
+    "config": "/api/v1/resources/{resource_id}/config",
     "readme": "/api/v1/resources/{resource_id}/readme",
     "tree": "/api/v1/resources/{resource_id}/tree",
     "search": "/api/v1/resources/{resource_id}/search",
@@ -252,6 +272,11 @@ _RESOURCE_VIEW_ROUTES: dict[str, str] = {
 # "full" maps to the server's complete shape on the same route.
 _HYPOTHESIS_VIEW_ROUTES: dict[str, str] = {"context": "compact", "full": "complete"}
 _CONTEXT_VIEW_ROUTES: dict[str, str] = {"context": "compact", "full": "complete"}
+_AUTHOR_CONTEXT_VIEW_ROUTES: dict[str, str] = {
+    "context": "compact",
+    "profile": "profile",
+    "full": "complete",
+}
 # Direction papers is a list route (not a context envelope), so its values map
 # straight through to the server `view` query param.
 _DIRECTION_PAPERS_VIEW_ROUTES: dict[str, str] = {"compact": "compact", "full": "complete"}
@@ -298,11 +323,24 @@ PaperView = Annotated[
 ]
 DirectionView = Annotated[Literal["context", "full"], _CompactAsContext]
 ResourceView = Annotated[
-    Literal["context", "readme", "tree", "search", "file", "full"],
+    Literal[
+        "context",
+        "overview",
+        "scores",
+        "baseline",
+        "symbols",
+        "config",
+        "readme",
+        "tree",
+        "search",
+        "file",
+        "full",
+    ],
     _CompactAsContext,
 ]
 HypothesisView = Annotated[Literal["context", "full"], _CompactAsContext]
 ContextView = Annotated[Literal["context", "full"], _CompactAsContext]
+AuthorContextView = Annotated[Literal["context", "profile", "full"], _CompactAsContext]
 DirectionPapersView = Literal["compact", "full"]
 
 
@@ -1012,28 +1050,51 @@ async def get_direction(
 async def get_direction_papers(
     cluster_id_or_url: DirectionRef,
     page: int = 1,
-    limit: int = 24,
+    limit: int = 20,
     view: DirectionPapersView = "compact",
+    query: str = "",
+    sort: str = "default",
+    date_from: str = "",
+    date_to: str = "",
+    venue: str = "",
+    include_abstract: bool = False,
 ) -> dict[str, Any]:
-    """Fetch paginated papers associated with a Lacuna research direction/cluster.
+    """Fetch paginated, filterable papers in a Lacuna research direction/cluster.
+
+    Filter and sort server-side instead of fetching large pages:
+    - `query`: keyword filter across paper title, abstract, and venue.
+    - `sort`: "default", "recent" (newest first), "citations" (most cited), or "year_asc".
+    - `date_from` / `date_to`: inclusive YYYY, YYYY-MM, or YYYY-MM-DD bounds.
+    - `venue`: conference/journal substring filter (e.g. "ICLR", "NeurIPS").
+    - `include_abstract`: return full abstracts in compact view (default False -> 240-char snippet).
 
     view selects the per-paper shape:
-
-    - "compact" (default, recommended): citation-ready rows (id, url, title, year,
-      venue, a few authors, abstract snippet). Drops the raw upstream info blob and
-      levels.cluster internals that otherwise dominate the payload.
-    - "full": the complete upstream paper records. Much larger; use only when you
-      need the raw metadata (openalex/dblp/arxiv ids, etc.).
+    - "compact" (default, recommended): citation-ready rows (id, url, title,
+      year, published_date, venue, citations, authors, abstract snippet).
+    - "full": complete upstream paper records (much larger).
     """
     cluster_id = extract_cluster_id(cluster_id_or_url)
     normalized_view = _normalize_view(view, _DIRECTION_PAPERS_VIEW_ROUTES)
+    params: dict[str, Any] = {
+        "page": max(1, page),
+        "limit": max(1, min(limit, DIRECTION_PAPERS_MAX_LIMIT)),
+        "view": _DIRECTION_PAPERS_VIEW_ROUTES[normalized_view],
+    }
+    if query.strip():
+        params["q"] = query.strip()
+    if sort.strip() and sort.strip().lower() != "default":
+        params["sort"] = sort.strip().lower()
+    if date_from.strip():
+        params["date_from"] = date_from.strip()
+    if date_to.strip():
+        params["date_to"] = date_to.strip()
+    if venue.strip():
+        params["venue"] = venue.strip()
+    if include_abstract:
+        params["include_abstract"] = True
     payload = await api_payload(
         f"/api/v1/clusters/{cluster_id}/papers",
-        params={
-            "page": max(1, page),
-            "limit": max(1, min(limit, DIRECTION_PAPERS_MAX_LIMIT)),
-            "view": _DIRECTION_PAPERS_VIEW_ROUTES[normalized_view],
-        },
+        params=params,
     )
     _set_cluster_number(payload, cluster_id)
     return _filter_embedded_papers(payload)
@@ -1301,6 +1362,7 @@ async def get_resource(
     view: ResourceView = "context",
     path: str = "",
     max_chars: int | None = None,
+    include_quotes: bool = False,
 ) -> dict[str, Any]:
     """Fetch a Lacuna research resource: a code repository, dataset, model, demo,
     or benchmark.
@@ -1309,47 +1371,35 @@ async def get_resource(
     owner/repo slug ("NVIDIA/cutlass", "nvidia/OpenMathReasoning"),
     a prefixed provider key ("dataset:org/name"), or a Hugging Face / GitHub URL.
     For a benchmark, pass its ID (bmk_...), its Lacuna /benchmark/... URL, or
-    just its name ("gsm8k", "IN-1K", "MS-COCO"). A repository, dataset, model or
-    benchmark that Lacuna does not hold returns `found: false` with the closest
-    matches.
+    just its name ("gsm8k", "IN-1K", "MS-COCO").
 
-    For repositories, datasets, models and demos, `view` selects the response
-    shape (matching `get_paper`):
-    - "context" (default): compact agent-oriented brief with deduplicated
-      overview, preserved README quickstart code blocks, stratified `repo_map`
-      and polyglot API symbols (or `dataset_profile` with configs/splits/features/
-      license, or `model_config` merging `config.json`, `generation_config.json`,
-      and `tokenizer_config.json` / chat template info, plus `model_lineage`
-      with `ancestor_chain`, `derived_models`, and `params_b`), linked
-      `publications`, `benchmarks`, and truthful `available_views`. Pass `query`
-      to also include top `limit` intra-resource file/symbol matches.
-    - "readme": Markdown README / card text with code blocks preserved. Full
-      paged text (`offset`, `max_chars`, default 20,000) is served only for
-      resources carrying a verified open-source or Creative Commons
-      redistribution license (MIT, Apache-2.0, BSD, ISC, MPL, GPL, CC BY, CC0),
-      with `license` included in the response; resources without a verified open
-      license return a bounded preview excerpt and the canonical source URL.
-    - "tree": browse the repository's directory/file tree (`path` for a subtree
-      prefix, `query` for filename/path filtering, `limit`/`offset` for paging).
-    - "search": search inside this resource across its indexed file paths,
-      multi-language API declarations/headers, docs, and examples with
-      line-numbered match windows (requires `query`; optional `path` prefix,
-      `limit`, `offset`; an empty `query` falls back to `view="tree"`).
-    - "file": read a specific text/code/header/example file at the resource's
-      pinned commit revision (requires `path`; paged with `offset`/`max_chars`).
-      Served only for resources carrying a verified open-source or Creative
-      Commons redistribution license (MIT, Apache-2.0, BSD, ISC, MPL, GPL,
-      CC BY, CC0), with `license` included in the response; otherwise use
-      `view="context"`, `view="tree"`, `view="search"`, or the canonical URL.
-    - "full": raw upstream resource record (legacy shape; respects `max_chars`).
+    For repositories, datasets, models and demos, `view` selects the slice:
+    - "context" (default, ~8-12 KB): compact brief with overview, quickstart
+      snippets, repo_map, compact model/dataset/kernel summary, top publications,
+      benchmarks, truthful `available_views`, and `available_sections` counts.
+      Pass `query` for top matches.
+    - "symbols": filterable, paged polyglot AST API symbols (`path`, `query`,
+      `limit`, `offset`).
+    - "config": full untruncated model config/lineage/sibling diffs, dataset
+      profile/playbook/splits, or kernel playbook.
+    - "readme": Markdown README / card text (`offset`, `max_chars`).
+    - "tree": repository file tree (`path`, `query`, `limit`, `offset`).
+    - "search": intra-repo code/doc search (`query`, optional `path`, `limit`, `offset`).
+    - "file": read a specific source/config file (`path`, `offset`, `max_chars`).
+    - "full": raw upstream resource record (respects `max_chars`).
 
-    Benchmarks (kind "benchmark") return the scores papers report on them:
-    - `leaderboards`, `scores`, `resources`, `variants`, and `publications`.
-    - `task`, `metric`, `split`, `regime`, `role`, `provenance`, `query`,
-      `sort="year"`, `max_params_b`, `has_code`, `has_weights`, and
-      `exclude_tool_assisted` filter benchmark leaderboards and scores. Pass any
-      paper_id to get_paper; its "benchmarks" view has all of one paper's scores
-      with full verbatim quotes.
+    For benchmarks (kind "benchmark"), `view` controls granularity:
+    - "overview" (~4 KB): facets + full cohort directory (tasks, metrics, splits,
+      regimes, best scores, counts) — zero individual rows.
+    - "context" (default, ~12 KB): top 3 matching leaderboards (`limit`/`offset`
+      rows; pass `include_quotes=True` for verbatim evidence quotes),
+      `other_leaderboards` directory, and compact `reproducible_baseline_summary`.
+      Filter with `task`, `metric`, `split`, `regime`, `role`, `provenance`,
+      `query`, `sort="year"`, `max_params_b`, `has_code`, `has_weights`, and
+      `exclude_tool_assisted`.
+    - "scores": paged raw paper observations (`limit`/`offset`, verbatim quotes).
+    - "baseline": full untruncated `evaluation_protocol`, `reproducible_baseline`,
+      `verified_posttrain_recipes`, and `significance_cards`.
     """
     if is_benchmark_reference(resource_id_or_url):
         return await _benchmark_resource(
@@ -1370,6 +1420,8 @@ async def get_resource(
             has_code=has_code,
             has_weights=has_weights,
             exclude_tool_assisted=exclude_tool_assisted,
+            view=str(view or "context"),
+            include_quotes=include_quotes,
         )
 
     normalized_view = _normalize_view(view, _RESOURCE_VIEW_ROUTES)
@@ -1446,9 +1498,17 @@ async def _fetch_resource_view(
 ) -> dict[str, Any]:
     route = _RESOURCE_VIEW_ROUTES[view].format(resource_id=path_segment(resource_id))
     params: dict[str, Any] | None = None
-    if view == "context":
+    if view in {"context", "overview"}:
         if query:
             params = {"q": query, "limit": max(1, min(limit, 50))}
+    elif view == "symbols":
+        params = {"limit": max(1, min(limit, 200)), "offset": offset}
+        if path:
+            params["path"] = path
+        if query:
+            params["q"] = query
+    elif view == "config":
+        params = None
     elif view == "readme":
         params = {"offset": offset}
         if max_chars is not None:
@@ -1816,6 +1876,8 @@ async def _benchmark_resource(
     has_code: bool = False,
     has_weights: bool = False,
     exclude_tool_assisted: bool = False,
+    view: str = "context",
+    include_quotes: bool = False,
 ) -> dict[str, Any]:
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
     if max_params_b is not None and max_params_b <= 0:
@@ -1831,8 +1893,29 @@ async def _benchmark_resource(
             raise ValueError(
                 f"Invalid {name} {value!r}. Valid values: {', '.join(sorted(allowed))}"
             )
+    norm_view = (view or "context").strip().lower()
+    if norm_view not in {"context", "overview", "scores", "baseline", "full"}:
+        raise ValueError(
+            f"Invalid benchmark view {view!r}. Valid values: context, overview, scores, baseline, full"
+        )
     identifier = extract_benchmark_identifier(reference)
-    params: dict[str, Any] = {"sort": norm_sort, "limit": limit, "offset": offset, **filters}
+    api_view = {
+        "context": "compact",
+        "overview": "overview",
+        "scores": "scores",
+        "baseline": "baseline",
+        "full": "complete",
+    }[norm_view]
+    params: dict[str, Any] = {
+        "sort": norm_sort,
+        "limit": limit,
+        "offset": offset,
+        "view": api_view,
+        "include_quotes": bool(include_quotes or norm_view == "scores"),
+        "points_limit": limit,
+        "points_offset": offset,
+        **filters,
+    }
     if max_params_b is not None:
         params["max_params_b"] = max_params_b
     if has_code:
@@ -1844,7 +1927,9 @@ async def _benchmark_resource(
     except LacunaMCPError as exc:
         if exc.status_code != 404:
             raise
-        listing = await api_payload("/api/v1/benchmarks", params={"q": identifier, "limit": 5})
+        listing = await api_payload(
+            "/api/v1/benchmarks", params={"q": identifier, "limit": 5, "view": "compact"}
+        )
         return {
             "found": False,
             "kind": "benchmark",
@@ -1856,6 +1941,18 @@ async def _benchmark_resource(
         }
 
     benchmark = payload.get("benchmark") or {}
+    if norm_view in {"overview", "scores", "baseline"}:
+        out: dict[str, Any] = {
+            "resource_id": benchmark.get("id"),
+            "kind": "benchmark",
+            "view": norm_view,
+            "provider": "lacuna",
+            "title": benchmark.get("name"),
+            "url": benchmark.get("url"),
+            **{k: v for k, v in payload.items() if k != "benchmark"},
+        }
+        return _filter_embedded_papers(out)
+
     cohorts = [cohort for cohort in payload.get("cohorts") or [] if isinstance(cohort, dict)]
     all_cohorts = cohorts
     # The API applies these filters to the score list but not to cohorts.
@@ -1870,7 +1967,10 @@ async def _benchmark_resource(
                 cohort for cohort in cohorts if wanted in {_filter_key(cohort.get(k)) for k in keys}
             ]
     for group in (all_cohorts, cohorts):
-        group.sort(key=lambda cohort: len(cohort.get("points") or []), reverse=True)
+        group.sort(
+            key=lambda cohort: int(cohort.get("points_total") or len(cohort.get("points") or [])),
+            reverse=True,
+        )
     introducing = payload.get("introducing_paper") or benchmark.get("introducing_paper")
     observations = payload.get("observations") or {}
     if isinstance(observations, dict) and isinstance(observations.get("items"), list):
@@ -1885,15 +1985,27 @@ async def _benchmark_resource(
             )
         observations = {
             **observations,
-            "items": [_compact_benchmark_point(p, is_observation=True) for p in obs_items],
+            "items": (
+                obs_items
+                if include_quotes
+                else [_compact_benchmark_point(p, is_observation=True) for p in obs_items]
+            ),
         }
-    remaining_cohorts = cohorts[_LEADERBOARDS_SHOWN:] if cohorts else all_cohorts
-    other_headings = [
-        _leaderboard_heading(cohort) for cohort in remaining_cohorts[:_OTHER_LEADERBOARDS_MAX]
-    ]
+    shown_cap = 3 if norm_view == "context" else _LEADERBOARDS_SHOWN
+    other_from_server = payload.get("other_cohorts") or []
+    remaining_cohorts = cohorts[shown_cap:] if cohorts else all_cohorts
+    other_headings = (
+        list(other_from_server[:_OTHER_LEADERBOARDS_MAX])
+        if other_from_server and not filters
+        else [_leaderboard_heading(cohort) for cohort in remaining_cohorts[:_OTHER_LEADERBOARDS_MAX]]
+    )
+    other_total = (
+        len(other_from_server) if (other_from_server and not filters) else len(remaining_cohorts)
+    )
     result: dict[str, Any] = {
         "resource_id": benchmark.get("id"),
         "kind": "benchmark",
+        "view": norm_view,
         "provider": "lacuna",
         "title": benchmark.get("name"),
         "url": benchmark.get("url"),
@@ -1922,14 +2034,17 @@ async def _benchmark_resource(
                 has_weights=has_weights,
                 exclude_tool_assisted=exclude_tool_assisted,
             )
-            for cohort in cohorts[:_LEADERBOARDS_SHOWN]
+            for cohort in cohorts[:shown_cap]
         ],
         "other_leaderboards": other_headings,
         "scores": observations,
+        "available_views": ["overview", "context", "scores", "baseline"],
     }
-    if len(remaining_cohorts) > _OTHER_LEADERBOARDS_MAX:
-        result["other_leaderboards_total"] = len(remaining_cohorts)
-    if payload.get("reproducible_baseline"):
+    if other_total > _OTHER_LEADERBOARDS_MAX:
+        result["other_leaderboards_total"] = other_total
+    if payload.get("reproducible_baseline_summary"):
+        result["reproducible_baseline_summary"] = payload["reproducible_baseline_summary"]
+    elif norm_view == "full" and payload.get("reproducible_baseline"):
         result["reproducible_baseline"] = payload["reproducible_baseline"]
     return _filter_embedded_papers(result)
 
@@ -1954,6 +2069,66 @@ def _filter_key(value: Any) -> str:
     return _FILTER_KEY_ALIASES.get(key, key)
 
 
+async def _fallback_entity_lookup(
+    raw_ref: str,
+    *,
+    search_type: Literal["author", "institution"],
+) -> tuple[str | None, list[dict[str, Any]]]:
+    """Resolve a human-readable author/institution name via /api/v1/search on 404."""
+    clean = str(raw_ref or "").strip()
+    if not clean or clean.startswith(("aut_", "art_", "wrk_")):
+        return None, []
+    try:
+        search_res = await api_payload(
+            "/api/v1/search",
+            params={"q": clean, "type": search_type, "limit": 5},
+        )
+    except LacunaMCPError:
+        return None, []
+    results = [r for r in (search_res.get("results") or []) if isinstance(r, dict) and r.get("id")]
+    if not results:
+        return None, []
+    clean_low = clean.casefold()
+    exact = [
+        r
+        for r in results
+        if str(r.get("name") or r.get("title") or "").strip().casefold() == clean_low
+    ]
+    if len(exact) == 1:
+        return str(exact[0]["id"]), results
+    if len(results) == 1:
+        return str(results[0]["id"]), results
+    return None, results
+
+
+def _entity_not_found_candidates(
+    raw_ref: str,
+    *,
+    entity_label: str,
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "found": False,
+        "identifier": raw_ref,
+        "message": (
+            f"No unique {entity_label} matched {raw_ref!r}. "
+            + (
+                "Pass one of the candidate IDs below."
+                if candidates
+                else f"Try search_lacuna(query={raw_ref!r}, search_type={entity_label!r})."
+            )
+        ),
+        "candidates": [
+            {
+                k: c.get(k)
+                for k in ("id", "name", "title", "affiliation", "n_papers", "url")
+                if c.get(k) is not None
+            }
+            for c in candidates[:5]
+        ],
+    }
+
+
 async def get_author_papers(
     author_id_or_url: AuthorRef,
     limit: int = DEFAULT_AUTHOR_LIST_LIMIT,
@@ -1961,15 +2136,27 @@ async def get_author_papers(
 ) -> dict[str, Any]:
     """List what one author has published, newest first, one page at a time.
 
-    Use for "what has X worked on recently". Pass an author id or URL from
-    search_lacuna(search_type="author") or from any paper's author list.
+    Use for "what has X worked on recently". Pass an author id, URL, or name.
     """
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
     author_id = extract_route_key(author_id_or_url, "author")
-    payload = await api_payload(
-        f"/api/v1/authors/{path_segment(author_id)}/papers",
-        params={"limit": limit, "offset": offset},
-    )
+    try:
+        payload = await api_payload(
+            f"/api/v1/authors/{path_segment(author_id)}/papers",
+            params={"limit": limit, "offset": offset},
+        )
+    except LacunaMCPError as exc:
+        if exc.status_code != 404:
+            raise
+        resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
+        if resolved_id is None:
+            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+        payload = await api_payload(
+            f"/api/v1/authors/{path_segment(resolved_id)}/papers",
+            params={"limit": limit, "offset": offset},
+        )
+        payload["resolved_from_name"] = author_id
+        author_id = resolved_id
     payload["author_id"] = author_id
     return _filter_embedded_papers(payload)
 
@@ -1982,53 +2169,84 @@ async def get_author_directions(
     """List the research directions one author publishes in, one page at a time.
 
     Use for "what areas does X work in" or to check whether a person is active
-    in a given direction. Pass an author id or URL.
+    in a given direction. Pass an author id, URL, or name.
     """
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
     author_id = extract_route_key(author_id_or_url, "author")
-    payload = await api_payload(
-        f"/api/v1/authors/{path_segment(author_id)}/directions",
-        params={"limit": limit, "offset": offset},
-    )
+    try:
+        payload = await api_payload(
+            f"/api/v1/authors/{path_segment(author_id)}/directions",
+            params={"limit": limit, "offset": offset},
+        )
+    except LacunaMCPError as exc:
+        if exc.status_code != 404:
+            raise
+        resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
+        if resolved_id is None:
+            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+        payload = await api_payload(
+            f"/api/v1/authors/{path_segment(resolved_id)}/directions",
+            params={"limit": limit, "offset": offset},
+        )
+        payload["resolved_from_name"] = author_id
+        author_id = resolved_id
     payload["author_id"] = author_id
     return payload
 
 
 async def get_author_context(
     author_id_or_url: AuthorRef,
-    view: ContextView = "context",
+    view: AuthorContextView = "context",
     include_neighbors: bool = False,
+    papers_limit: int = 10,
+    directions_limit: int = 8,
+    offset: int = 0,
+    max_chars: int = 20_000,
 ) -> dict[str, Any]:
     """Profile one researcher: their main papers and the directions they shaped.
 
     Use for "who is X in research terms" or "what is X known for".
 
-    Author profiles describe research output (papers, directions, impact). A
-    free-text `affiliation` field may be present but can be incomplete or
-    outdated and may not represent current employment; the corpus has no
-    biography or employment history, so do not infer those from this data.
-
     view selects the response shape:
+    - "context" (default, ~7 KB): structured researcher card with 1-paragraph
+      `profile_summary`, `profile_markdown_chars` length indicator, top
+      `directions_limit` `impact_directions`, and recent `papers_limit` `papers`.
+    - "profile": paged full narrative `profile_markdown` (`offset`, `max_chars`,
+      `total_chars`, `next_offset`).
+    - "full": complete author context record (raw `impact_clusters`, nested
+      author record, up to 100 papers).
 
-    - "context" (default, recommended): Lacuna's compact author context — capped
-      readable papers and an `impact_directions` list (named research directions)
-      in place of the raw numeric `impact_clusters` telemetry, with the duplicated
-      nested author record dropped server-side.
-    - "full": the bounded full-shape author context (raw `impact_clusters`,
-      nested author record; server collections are capped at 100).
-
-    Set include_neighbors=True to include similar authors as named, linkable
-    records. Neighbor computation may add significant server latency.
+    Set include_neighbors=True to include similar authors.
     """
-    normalized_view = _normalize_view(view, _CONTEXT_VIEW_ROUTES)
+    normalized_view = _normalize_view(view, _AUTHOR_CONTEXT_VIEW_ROUTES)
     author_id = extract_route_key(author_id_or_url, "author")
-    params: dict[str, Any] = {"include_neighbors": include_neighbors}
+    params: dict[str, Any] = {
+        "view": _AUTHOR_CONTEXT_VIEW_ROUTES[normalized_view],
+        "include_neighbors": include_neighbors,
+    }
     if normalized_view == "context":
-        params["view"] = "compact"
-    payload = await api_payload(
-        f"/api/v1/context/author/{path_segment(author_id)}",
-        params=params,
-    )
+        params["papers_limit"] = max(1, min(100, int(papers_limit)))
+        params["directions_limit"] = max(1, min(50, int(directions_limit)))
+    elif normalized_view == "profile":
+        params["offset"] = max(0, int(offset))
+        params["max_chars"] = max(500, min(100_000, int(max_chars)))
+    try:
+        payload = await api_payload(
+            f"/api/v1/context/author/{path_segment(author_id)}",
+            params=params,
+        )
+    except LacunaMCPError as exc:
+        if exc.status_code != 404:
+            raise
+        resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
+        if resolved_id is None:
+            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+        payload = await api_payload(
+            f"/api/v1/context/author/{path_segment(resolved_id)}",
+            params=params,
+        )
+        payload["resolved_from_name"] = author_id
+        author_id = resolved_id
     payload["author_id"] = author_id
     return _filter_embedded_papers(payload)
 
@@ -2041,14 +2259,27 @@ async def get_author_neighbors(
     """List researchers whose work is closest to one author's, ranked.
 
     Use for "who else works on what X works on": finding possible
-    collaborators, reviewers or related groups. Pass an author id or URL.
+    collaborators, reviewers or related groups. Pass an author id, URL, or name.
     """
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
     author_id = extract_route_key(author_id_or_url, "author")
-    payload = await api_payload(
-        f"/api/v1/authors/{path_segment(author_id)}/neighbors",
-        params={"limit": limit, "offset": offset},
-    )
+    try:
+        payload = await api_payload(
+            f"/api/v1/authors/{path_segment(author_id)}/neighbors",
+            params={"limit": limit, "offset": offset},
+        )
+    except LacunaMCPError as exc:
+        if exc.status_code != 404:
+            raise
+        resolved_id, candidates = await _fallback_entity_lookup(author_id, search_type="author")
+        if resolved_id is None:
+            return _entity_not_found_candidates(author_id, entity_label="author", candidates=candidates)
+        payload = await api_payload(
+            f"/api/v1/authors/{path_segment(resolved_id)}/neighbors",
+            params={"limit": limit, "offset": offset},
+        )
+        payload["resolved_from_name"] = author_id
+        author_id = resolved_id
     payload["author_id"] = author_id
     return payload
 
@@ -2115,9 +2346,25 @@ async def get_institution_context(
     normalized_view = _normalize_view(view, _CONTEXT_VIEW_ROUTES)
     params = {"view": "compact"} if normalized_view == "context" else None
     institution_key = extract_route_key(institution_key_or_url, "institution")
-    payload = await api_payload(
-        f"/api/v1/context/institution/{path_segment(institution_key)}", params=params
-    )
+    try:
+        payload = await api_payload(
+            f"/api/v1/context/institution/{path_segment(institution_key)}", params=params
+        )
+    except LacunaMCPError as exc:
+        if exc.status_code != 404:
+            raise
+        resolved_key, candidates = await _fallback_entity_lookup(
+            institution_key, search_type="institution"
+        )
+        if resolved_key is None:
+            return _entity_not_found_candidates(
+                institution_key, entity_label="institution", candidates=candidates
+            )
+        payload = await api_payload(
+            f"/api/v1/context/institution/{path_segment(resolved_key)}", params=params
+        )
+        payload["resolved_from_name"] = institution_key
+        institution_key = resolved_key
     payload["institution_key"] = institution_key
     return payload
 
@@ -2171,6 +2418,8 @@ async def search_benchmarks(
     sort: str = "papers",
     limit: int = 25,
     offset: int = 0,
+    view: Literal["compact", "full"] = "compact",
+    include_facets: bool = False,
 ) -> dict[str, Any]:
     """Search canonical ML/AI benchmarks and evaluation datasets in Lacuna.
 
@@ -2178,13 +2427,13 @@ async def search_benchmarks(
     leaderboards, evaluation benchmarks, or cross-paper score comparisons.
     Resolves aliases (such as IN-1K, GSM-8K, MS-COCO, SmellNet) and returns
     paper_count, recent_paper_count (2025-2026), observation_count, default_task,
-    and modality. Pass `reproducible_only=True` to filter to benchmarks with a
-    live-verified reproducible open-weights baseline. Pass a result's `slug`,
-    `id` or `url` to get_resource for its leaderboards and reported paper
-    scores.
+    modality, and `has_reproducible_baseline`. Pass a result's `slug`, `id`, or
+    `url` to `get_resource` (with `view="overview"|"context"|"scores"|"baseline"`)
+    for leaderboards, scores, and evaluation protocols.
 
-    sort accepts papers (default), trending (2025-2026 momentum), observations,
-    name, or overview.
+    - `view="compact"` (default, fast): concise search cards without trending_items
+      or embedded baseline blobs. Pass `view="full"` for complete hub metadata.
+    - `include_facets=True`: include modality and task counts for catalog browsing.
     """
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
     norm_sort = (sort or "papers").strip().lower()
@@ -2195,7 +2444,10 @@ async def search_benchmarks(
         "sort": norm_sort,
         "limit": limit,
         "offset": offset,
+        "view": "complete" if view == "full" else "compact",
     }
+    if include_facets:
+        params["include_facets"] = True
     if query.strip():
         params["q"] = query.strip()
     if modality.strip():
@@ -2220,80 +2472,37 @@ async def get_benchmark_results(
     role: str = "",
     provenance: str = "",
     sort: str = "score",
-    limit: int = 50,
+    limit: int = 20,
     offset: int = 0,
     max_params_b: float | None = None,
     has_code: bool = False,
     has_weights: bool = False,
+    view: Literal["context", "overview", "scores", "baseline", "full"] = "context",
+    include_quotes: bool = False,
 ) -> dict[str, Any]:
-    """Fetch task-first protocol-matched comparable cohorts and all reported paper
-    scores for a benchmark.
-
-    Accepts a benchmark slug (e.g. "smellnet", "imagenet-1k", "coco", "gsm8k"),
-    an alias ("IN-1K", "MS-COCO", "GSM-8K"), a benchmark ID ("bmk_..."), or a
-    /benchmark/<slug> URL.
-
-    Returns:
-    - `benchmark`, `aliases`, `variants` (sibling splits/corruptions in the same
-      benchmark family), and `facets` (available tasks, metrics, splits, regimes, roles).
-    - `cohorts`: task-first comparable evaluation series (excluding quoted baselines
-      and ablations) with each paper's method, score, year/published_date,
-      `setting_tags` (backbone, params, FLOPs, FPS), `paper_id` (pass to get_paper),
-      and verbatim source quote.
-    - `observations`: paginated observations filtered by query (model/method/paper
-      text), task (e.g. "object-detection" vs "instance-segmentation"), metric,
-      split, regime, role (proposed | baseline | ablation | unclear), or
-      provenance (measured | quoted | unclear), sorted by `score` (default, best
-      first) or `year`.
+    """Fetch protocol-matched comparable cohorts and reported paper scores for a
+    benchmark (legacy alias for `get_resource` on benchmarks).
     """
-    _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
-    norm_sort = (sort or "score").strip().lower()
-    if norm_sort not in _BENCHMARK_OBS_SORTS:
-        valid = ", ".join(sorted(_BENCHMARK_OBS_SORTS))
-        raise ValueError(f"Invalid sort {sort!r}. Valid values: {valid}")
-    norm_role = role.strip().lower()
-    if norm_role and norm_role not in _BENCHMARK_ROLES:
-        valid = ", ".join(sorted(_BENCHMARK_ROLES))
-        raise ValueError(f"Invalid role {role!r}. Valid values: {valid}")
-    norm_prov = provenance.strip().lower()
-    if norm_prov and norm_prov not in _BENCHMARK_PROVENANCES:
-        valid = ", ".join(sorted(_BENCHMARK_PROVENANCES))
-        raise ValueError(f"Invalid provenance {provenance!r}. Valid values: {valid}")
-
-    identifier = extract_benchmark_identifier(benchmark_id_or_url)
-    params: dict[str, Any] = {
-        "sort": norm_sort,
-        "limit": limit,
-        "offset": offset,
-    }
-    if query.strip():
-        params["q"] = query.strip()
-    if task.strip():
-        params["task"] = task.strip()
-    if metric.strip():
-        params["metric"] = metric.strip()
-    if split.strip():
-        params["split"] = split.strip()
-    if regime.strip():
-        params["regime"] = regime.strip()
-    if norm_role:
-        params["role"] = norm_role
-    if norm_prov:
-        params["provenance"] = norm_prov
-    if max_params_b is not None:
-        if max_params_b <= 0:
-            raise ValueError(f"max_params_b must be positive, got {max_params_b!r}")
-        params["max_params_b"] = max_params_b
-    if has_code:
-        params["has_code"] = True
-    if has_weights:
-        params["has_weights"] = True
-
-    payload = await api_payload(
-        f"/api/v1/benchmarks/{path_segment(identifier)}",
-        params=params,
+    return await _benchmark_resource(
+        benchmark_id_or_url,
+        filters={
+            "task": task,
+            "metric": metric,
+            "split": split,
+            "regime": regime,
+            "role": role.lower(),
+            "provenance": provenance.lower(),
+            "q": query,
+        },
+        sort=sort,
+        limit=limit,
+        offset=offset,
+        max_params_b=max_params_b,
+        has_code=has_code,
+        has_weights=has_weights,
+        view=view,
+        include_quotes=include_quotes,
     )
-    return _filter_embedded_papers(payload)
 
 
 async def get_paper_benchmarks(artifact_id_or_url: PaperRef) -> dict[str, Any]:
@@ -2378,22 +2587,23 @@ async def search_conference_schedule(
     day: str = "",
     session: str = "",
     include_papers: bool = True,
-    limit: int = 30,
+    limit: int = 20,
     offset: int = 0,
-    view: Literal["search", "program"] = "search",
+    view: Literal["search", "overview", "sessions", "papers", "program"] = "search",
     include_breaks: bool = False,
 ) -> dict[str, Any]:
-    """Search a conference edition's full schedule on Lacuna (for example
-    NeurIPS 2026 across Sydney, Atlanta, and Paris): invited talks, tutorials,
-    workshops, oral sessions, poster sessions, awards, town halls, socials,
-    affinity events, competitions, rooms, local times, and specific paper
-    poster numbers (e.g. '#S1717') or oral slots. Use `session` to filter to
-    an exact poster/oral session name and `offset` with `limit` to paginate.
+    """Search a conference edition's schedule on Lacuna (for example NeurIPS 2026
+    across Sydney, Atlanta, and Paris).
 
-    view="program" returns the program in time order, grouped by hub and day,
-    without individual papers: `limit` events a page, continued at `next_offset`.
-    Narrow it with `hub` and `day`; include_breaks=True adds breaks. The other
-    filters apply only to the default "search" view.
+    `view` controls granularity:
+    - "overview" (~2-3 KB): deadlines, hubs, days, event_type_counts, and
+      session_names — ideal first call to orient on a conference.
+    - "sessions": matching talks, workshops, oral & poster sessions annotated
+      with `scheduled_paper_count` (no inline poster papers).
+    - "papers": matching individual oral & poster paper slots, paged by
+      `limit`/`offset` and filterable by `session`, `hub`, `day`, `query`.
+    - "search" (default): hybrid events + papers with independent pagination.
+    - "program": chronological hub/day program (`limit` events/page, `next_offset`).
     """
     if view == "program":
         ignored = {
@@ -2416,6 +2626,7 @@ async def search_conference_schedule(
     venue_key, resolved_year = _normalize_schedule_venue_year(venue, int(year))
     params: dict[str, Any] = {
         "include_papers": bool(include_papers),
+        "view": view,
         "limit": max(1, min(200, int(limit))),
         "offset": max(0, int(offset)),
     }
