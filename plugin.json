@@ -11,5 +11,18 @@
   "homepage": "https://lacuna.tiptreesystems.com",
   "repository": "https://github.com/tiptreesystems/lacuna-research-mcp",
   "license": "MIT",
-  "keywords": ["mcp", "research", "machine-learning", "literature-search", "lacuna"]
+  "keywords": [
+    "mcp",
+    "research",
+    "machine-learning",
+    "literature-search",
+    "lacuna",
+    "arxiv",
+    "openreview",
+    "benchmarks",
+    "huggingface",
+    "claude-code",
+    "cursor",
+    "agent-skills"
+  ]
 }
