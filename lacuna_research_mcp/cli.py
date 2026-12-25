@@ -93,6 +93,16 @@ def _add_benchmark_filter_args(parser: argparse.ArgumentParser, *, default_limit
         help="Keep only models at or below this parameter count in billions",
     )
     parser.add_argument(
+        "--has-code",
+        action="store_true",
+        help="Keep only entries whose paper has linked code repositories",
+    )
+    parser.add_argument(
+        "--has-weights",
+        action="store_true",
+        help="Keep only entries whose paper has linked model weights",
+    )
+    parser.add_argument(
         "--exclude-tool-assisted",
         action="store_true",
         help="Exclude tool-assisted, theorem-prover, or multi-sample search runs",
@@ -382,6 +392,8 @@ async def _dispatch_async(args: argparse.Namespace) -> dict[str, Any]:
             limit=args.limit,
             offset=args.offset,
             max_params_b=args.max_params_b,
+            has_code=args.has_code,
+            has_weights=args.has_weights,
             exclude_tool_assisted=args.exclude_tool_assisted,
         )
     if cmd == "paper":
@@ -408,6 +420,8 @@ async def _dispatch_async(args: argparse.Namespace) -> dict[str, Any]:
             limit=args.limit,
             offset=args.offset,
             max_params_b=args.max_params_b,
+            has_code=args.has_code,
+            has_weights=args.has_weights,
             exclude_tool_assisted=args.exclude_tool_assisted,
             view=args.view,
             path=args.path,

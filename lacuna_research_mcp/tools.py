@@ -530,9 +530,11 @@ async def search_lacuna(
     resources (GitHub code repositories, Hugging Face datasets and models,
     demos, and benchmark leaderboards).
 
-    Scope is strictly ML and AI research: never call this for local Python,
-    PyTorch, or CUDA debugging, CLI flags, clinical trials, medicine,
-    econometrics, biographies, or general web queries.
+    Scope covers ML and AI research, open-source ML implementations, models,
+    datasets, and benchmarks (including training frameworks, GPU kernels,
+    inference engines, model configs/lineage, and dataset schemas). Do not call
+    this for non-ML web/SQL/UI syntax errors, clinical trials, wet-lab biology,
+    econometrics, biographies, or general news queries.
 
     Start here for any question without an ID, EXCEPT:
     - If you already have an arXiv ID, DOI, or arXiv/DOI/OpenReview URL, call
@@ -1061,8 +1063,13 @@ async def get_paper(
     get_resource instead of re-searching.
 
     include_resources adds linked resources (code repositories, datasets, models,
-    and demos) in context and full views by default. Pass False to omit them;
-    other views ignore this option. Pass a resource entry's id to get_resource
+    and demos) and 3-tier `implementations` (`official_code`,
+    `library_implementations` with `path`/`symbol`/`start_line` pointers in
+    indexed repos, and `community_implementations`) in context and full views by
+    default. Pass False to omit them; other views ignore this option. In context
+    view, `implementations` and `resources` appear near the top of the payload
+    and GitHub repos already listed in `implementations` are deduplicated from
+    `resources`. Pass a resource entry's id or owner/repo slug to get_resource
     for further details.
 
     view selects the response shape. `context` requests Lacuna's compact
@@ -1140,7 +1147,7 @@ async def get_paper(
         )
         context = _work_to_paper(context)
         if normalized_view == "context":
-            return _filter_embedded_papers(context)
+            return _compact_paper_context(_filter_embedded_papers(context))
         artifact_id_or_url = context["artifact_id"]
     try:
         artifact_id = extract_paper_id(artifact_id_or_url)
@@ -1151,7 +1158,10 @@ async def get_paper(
     if any(ch.isspace() for ch in artifact_id):
         return _paper_not_found(artifact_id)
     try:
-        return await _paper_payload(artifact_id, route_template, params=params)
+        result = await _paper_payload(artifact_id, route_template, params=params)
+        if normalized_view == "context":
+            return _compact_paper_context(result)
+        return result
     except LacunaMCPError as exc:
         if exc.status_code == 404 and exc.detail == "Paper not found":
             resource = await _resource_for_paper_id(artifact_id, query=str(query or "").strip())
@@ -1168,6 +1178,110 @@ async def get_paper(
         raise
 
 
+_PAPER_CONTEXT_KEY_ORDER: tuple[str, ...] = (
+    "type",
+    "id",
+    "artifact_id",
+    "context_key",
+    "title",
+    "url",
+    "markdown_url",
+    "year",
+    "conference",
+    "venue",
+    "published_date",
+    "date_precision",
+    "identifiers",
+    "authors",
+    "implementations",
+    "resources",
+    "benchmarks",
+    "abstract",
+    "summary_markdown",
+    "directions",
+    "directions_truncated",
+    "figures",
+    "figures_total",
+    "figures_truncated",
+    "version_count",
+    "versions",
+    "versions_total",
+    "versions_truncated",
+)
+_PAPER_CONTEXT_MAX_VERSIONS = 5
+
+
+def _norm_resource_url(url: Any) -> str:
+    return str(url or "").strip().rstrip("/").lower()
+
+
+def _compact_paper_context(payload: dict[str, Any]) -> dict[str, Any]:
+    """Front-load actionable fields (implementations, resources), deduplicate
+    repos already listed in implementations, and bound versions in context view.
+    """
+    data = dict(payload)
+    impls = data.get("implementations")
+    if isinstance(impls, dict) and isinstance(data.get("resources"), list):
+        impl_ids: set[str] = set()
+        impl_urls: set[str] = set()
+        for bucket in ("official_code", "library_implementations", "community_implementations"):
+            entries = impls.get(bucket)
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                for id_key in ("id", "artifact_id", "resource_id"):
+                    val = entry.get(id_key)
+                    if isinstance(val, str) and val.strip():
+                        impl_ids.add(val.strip())
+                for url_key in ("url", "external_url", "canonical_url"):
+                    norm = _norm_resource_url(entry.get(url_key))
+                    if norm:
+                        impl_urls.add(norm)
+        if impl_ids or impl_urls:
+            deduped: list[Any] = []
+            for res in data["resources"]:
+                if isinstance(res, dict):
+                    rid = str(res.get("id") or res.get("artifact_id") or "").strip()
+                    rurls = {
+                        _norm_resource_url(res.get(k))
+                        for k in ("url", "external_url", "canonical_url")
+                        if res.get(k)
+                    }
+                    if (rid and rid in impl_ids) or (rurls & impl_urls):
+                        continue
+                deduped.append(res)
+            if deduped:
+                data["resources"] = deduped
+            else:
+                data.pop("resources", None)
+
+    versions = data.get("versions")
+    if isinstance(versions, list):
+        cleaned_versions = [
+            {k: v for k, v in item.items() if v is not None and v != ""}
+            if isinstance(item, dict)
+            else item
+            for item in versions
+        ]
+        if len(cleaned_versions) > _PAPER_CONTEXT_MAX_VERSIONS:
+            data["versions_total"] = data.get("versions_total") or len(cleaned_versions)
+            data["versions"] = cleaned_versions[:_PAPER_CONTEXT_MAX_VERSIONS]
+            data["versions_truncated"] = True
+        else:
+            data["versions"] = cleaned_versions
+
+    ordered: dict[str, Any] = {}
+    for key in _PAPER_CONTEXT_KEY_ORDER:
+        if key in data:
+            ordered[key] = data[key]
+    for key, value in data.items():
+        if key not in ordered:
+            ordered[key] = value
+    return ordered
+
+
 async def get_resource(
     resource_id_or_url: ResourceRef,
     task: str = "",
@@ -1181,6 +1295,8 @@ async def get_resource(
     limit: int = 10,
     offset: int = 0,
     max_params_b: float | None = None,
+    has_code: bool = False,
+    has_weights: bool = False,
     exclude_tool_assisted: bool = False,
     view: ResourceView = "context",
     path: str = "",
@@ -1203,9 +1319,10 @@ async def get_resource(
       overview, preserved README quickstart code blocks, stratified `repo_map`
       and polyglot API symbols (or `dataset_profile` with configs/splits/features/
       license, or `model_config` merging `config.json`, `generation_config.json`,
-      and `tokenizer_config.json` / chat template info), linked `publications`,
-      and `benchmarks`. Pass `query` to also include top `limit` intra-resource
-      file/symbol matches.
+      and `tokenizer_config.json` / chat template info, plus `model_lineage`
+      with `ancestor_chain`, `derived_models`, and `params_b`), linked
+      `publications`, `benchmarks`, and truthful `available_views`. Pass `query`
+      to also include top `limit` intra-resource file/symbol matches.
     - "readme": Markdown README / card text with code blocks preserved. Full
       paged text (`offset`, `max_chars`, default 20,000) is served only for
       resources carrying a verified open-source or Creative Commons
@@ -1227,11 +1344,12 @@ async def get_resource(
     - "full": raw upstream resource record (legacy shape; respects `max_chars`).
 
     Benchmarks (kind "benchmark") return the scores papers report on them:
-    - `leaderboards`, `scores`, `resources`, and `publications`.
+    - `leaderboards`, `scores`, `resources`, `variants`, and `publications`.
     - `task`, `metric`, `split`, `regime`, `role`, `provenance`, `query`,
-      `sort="year"`, `max_params_b`, and `exclude_tool_assisted` filter
-      benchmark leaderboards and scores. Pass any paper_id to get_paper;
-      its "benchmarks" view has all of one paper's scores.
+      `sort="year"`, `max_params_b`, `has_code`, `has_weights`, and
+      `exclude_tool_assisted` filter benchmark leaderboards and scores. Pass any
+      paper_id to get_paper; its "benchmarks" view has all of one paper's scores
+      with full verbatim quotes.
     """
     if is_benchmark_reference(resource_id_or_url):
         return await _benchmark_resource(
@@ -1249,6 +1367,8 @@ async def get_resource(
             limit=limit,
             offset=offset,
             max_params_b=max_params_b,
+            has_code=has_code,
+            has_weights=has_weights,
             exclude_tool_assisted=exclude_tool_assisted,
         )
 
@@ -1545,26 +1665,80 @@ def _is_tool_or_search_assisted(point: dict[str, Any]) -> bool:
     return bool(_TOOL_ASSISTED_RE.search(haystack))
 
 
+_OTHER_LEADERBOARDS_MAX = 15
+_BENCHMARK_QUOTE_PREVIEW_CHARS = 200
+
+
+def _compact_benchmark_point(
+    point: dict[str, Any],
+    *,
+    is_observation: bool = False,
+) -> dict[str, Any]:
+    item = dict(point)
+    if "paper_id" in item:
+        item.pop("paper", None)
+    if "published_date" in item:
+        item.pop("date", None)
+    ev = item.get("evidence")
+    if isinstance(ev, dict):
+        ev_copy = dict(ev)
+        sq = ev_copy.get("source_quote")
+        if isinstance(sq, str) and len(sq) > _BENCHMARK_QUOTE_PREVIEW_CHARS:
+            ev_copy["source_quote"] = sq[:_BENCHMARK_QUOTE_PREVIEW_CHARS].rstrip() + "…"
+        if "provenance" in item:
+            ev_copy.pop("provenance", None)
+        item["evidence"] = ev_copy
+    if is_observation:
+        item.pop("claim_index", None)
+        item.pop("is_paper_local", None)
+        if "paper_id" in item:
+            item.pop("work_id", None)
+        if "metric_label" in item:
+            item.pop("metric", None)
+        if "task_label" in item:
+            item.pop("task", None)
+        if isinstance(item.get("value"), int | float):
+            item.pop("numeric_value", None)
+        comp = item.get("compute")
+        if isinstance(comp, dict):
+            comp_clean = {k: v for k, v in comp.items() if k != "quote" and v is not None}
+            if comp_clean:
+                item["compute"] = comp_clean
+            else:
+                item.pop("compute", None)
+    return item
+
+
 def _annotate_and_filter_points(
     points: list[dict[str, Any]],
     *,
     query: str = "",
     max_params_b: float | None = None,
+    has_code: bool = False,
+    has_weights: bool = False,
     exclude_tool_assisted: bool = False,
 ) -> list[dict[str, Any]]:
     query_words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) >= 2]
     annotated: list[dict[str, Any]] = []
     for point in points:
         item = dict(point)
-        params_b = _infer_params_b(
-            " ".join(str(item.get(k) or "") for k in ("method", "model", "setting"))
-        )
+        raw_pb = item.get("params_b")
+        if isinstance(raw_pb, int | float) and not isinstance(raw_pb, bool) and raw_pb > 0:
+            params_b: float | None = float(raw_pb)
+        else:
+            params_b = _infer_params_b(
+                " ".join(str(item.get(k) or "") for k in ("method", "model", "setting"))
+            )
         if params_b is not None:
             item["inferred_params_b"] = round(params_b, 3)
         tool_assisted = _is_tool_or_search_assisted(item)
         if tool_assisted:
             item["tool_or_search_assisted"] = True
         if max_params_b is not None and (params_b is None or params_b > max_params_b):
+            continue
+        if has_code and not item.get("has_code"):
+            continue
+        if has_weights and not item.get("has_weights"):
             continue
         if exclude_tool_assisted and tool_assisted:
             continue
@@ -1601,6 +1775,8 @@ def _leaderboard(
     *,
     query: str = "",
     max_params_b: float | None = None,
+    has_code: bool = False,
+    has_weights: bool = False,
     exclude_tool_assisted: bool = False,
 ) -> dict[str, Any]:
     points = [point for point in cohort.get("points") or [] if isinstance(point, dict)]
@@ -1609,6 +1785,8 @@ def _leaderboard(
         scored,
         query=query,
         max_params_b=max_params_b,
+        has_code=has_code,
+        has_weights=has_weights,
         exclude_tool_assisted=exclude_tool_assisted,
     )
     # Without a known direction there is no "best"; keep the newest scores.
@@ -1619,11 +1797,12 @@ def _leaderboard(
         order = "newest_first"
         scored.sort(key=lambda point: str(point.get("published_date") or ""), reverse=True)
     result = _leaderboard_heading(cohort)
-    if max_params_b is not None or exclude_tool_assisted or query:
+    if max_params_b is not None or has_code or has_weights or exclude_tool_assisted or query:
         result["scores_matching_filter"] = len(scored)
     if cohort.get("protocol_note"):
         result["protocol_note"] = cohort["protocol_note"]
-    return {**result, "order": order, "scores": scored[:limit]}
+    compact_scores = [_compact_benchmark_point(point) for point in scored[:limit]]
+    return {**result, "order": order, "scores": compact_scores}
 
 
 async def _benchmark_resource(
@@ -1634,6 +1813,8 @@ async def _benchmark_resource(
     limit: int,
     offset: int,
     max_params_b: float | None = None,
+    has_code: bool = False,
+    has_weights: bool = False,
     exclude_tool_assisted: bool = False,
 ) -> dict[str, Any]:
     _validate_collection_page(limit=limit, offset=offset, max_limit=AUTHOR_COLLECTION_MAX_LIMIT)
@@ -1652,6 +1833,12 @@ async def _benchmark_resource(
             )
     identifier = extract_benchmark_identifier(reference)
     params: dict[str, Any] = {"sort": norm_sort, "limit": limit, "offset": offset, **filters}
+    if max_params_b is not None:
+        params["max_params_b"] = max_params_b
+    if has_code:
+        params["has_code"] = True
+    if has_weights:
+        params["has_weights"] = True
     try:
         payload = await api_payload(f"/api/v1/benchmarks/{path_segment(identifier)}", params=params)
     except LacunaMCPError as exc:
@@ -1686,17 +1873,24 @@ async def _benchmark_resource(
         group.sort(key=lambda cohort: len(cohort.get("points") or []), reverse=True)
     introducing = payload.get("introducing_paper") or benchmark.get("introducing_paper")
     observations = payload.get("observations") or {}
-    if (
-        isinstance(observations, dict)
-        and isinstance(observations.get("items"), list)
-        and (max_params_b is not None or exclude_tool_assisted)
-    ):
-        filtered_obs = _annotate_and_filter_points(
-            [p for p in observations["items"] if isinstance(p, dict)],
-            max_params_b=max_params_b,
-            exclude_tool_assisted=exclude_tool_assisted,
-        )
-        observations = {**observations, "items": filtered_obs}
+    if isinstance(observations, dict) and isinstance(observations.get("items"), list):
+        obs_items = [p for p in observations["items"] if isinstance(p, dict)]
+        if max_params_b is not None or has_code or has_weights or exclude_tool_assisted:
+            obs_items = _annotate_and_filter_points(
+                obs_items,
+                max_params_b=max_params_b,
+                has_code=has_code,
+                has_weights=has_weights,
+                exclude_tool_assisted=exclude_tool_assisted,
+            )
+        observations = {
+            **observations,
+            "items": [_compact_benchmark_point(p, is_observation=True) for p in obs_items],
+        }
+    remaining_cohorts = cohorts[_LEADERBOARDS_SHOWN:] if cohorts else all_cohorts
+    other_headings = [
+        _leaderboard_heading(cohort) for cohort in remaining_cohorts[:_OTHER_LEADERBOARDS_MAX]
+    ]
     result: dict[str, Any] = {
         "resource_id": benchmark.get("id"),
         "kind": "benchmark",
@@ -1724,17 +1918,17 @@ async def _benchmark_resource(
                 limit,
                 query=filters.get("q", ""),
                 max_params_b=max_params_b,
+                has_code=has_code,
+                has_weights=has_weights,
                 exclude_tool_assisted=exclude_tool_assisted,
             )
             for cohort in cohorts[:_LEADERBOARDS_SHOWN]
         ],
-        "other_leaderboards": [
-            # With no match, list every heading so the caller can correct the filter.
-            _leaderboard_heading(cohort)
-            for cohort in (cohorts[_LEADERBOARDS_SHOWN:] if cohorts else all_cohorts)
-        ],
+        "other_leaderboards": other_headings,
         "scores": observations,
     }
+    if len(remaining_cohorts) > _OTHER_LEADERBOARDS_MAX:
+        result["other_leaderboards_total"] = len(remaining_cohorts)
     if payload.get("reproducible_baseline"):
         result["reproducible_baseline"] = payload["reproducible_baseline"]
     return _filter_embedded_papers(result)
@@ -2028,6 +2222,9 @@ async def get_benchmark_results(
     sort: str = "score",
     limit: int = 50,
     offset: int = 0,
+    max_params_b: float | None = None,
+    has_code: bool = False,
+    has_weights: bool = False,
 ) -> dict[str, Any]:
     """Fetch task-first protocol-matched comparable cohorts and all reported paper
     scores for a benchmark.
@@ -2083,6 +2280,14 @@ async def get_benchmark_results(
         params["role"] = norm_role
     if norm_prov:
         params["provenance"] = norm_prov
+    if max_params_b is not None:
+        if max_params_b <= 0:
+            raise ValueError(f"max_params_b must be positive, got {max_params_b!r}")
+        params["max_params_b"] = max_params_b
+    if has_code:
+        params["has_code"] = True
+    if has_weights:
+        params["has_weights"] = True
 
     payload = await api_payload(
         f"/api/v1/benchmarks/{path_segment(identifier)}",

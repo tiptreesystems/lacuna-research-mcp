@@ -3,7 +3,7 @@
   "name": "io.github.tiptreesystems/lacuna-research-mcp",
   "title": "Lacuna Research MCP",
   "description": "Search 2.3M ML and AI papers, benchmarks, code, datasets, authors and research directions.",
-  "version": "0.6.27",
+  "version": "0.6.28",
   "websiteUrl": "https://lacuna.tiptreesystems.com",
   "repository": {
     "url": "https://github.com/tiptreesystems/lacuna-research-mcp",
@@ -14,7 +14,7 @@
     {
       "registryType": "pypi",
       "identifier": "lacuna-research-mcp",
-      "version": "0.6.27",
+      "version": "0.6.28",
       "transport": {
         "type": "stdio"
       }

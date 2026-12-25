@@ -612,3 +612,175 @@ async def test_get_paper_fulltext_graceful_fallback_returns_context(monkeypatch,
     assert result["summary_markdown"] == "## Summary"
     assert calls[0][0] == "/api/v1/papers/art_p1/fulltext"
     assert calls[1][0] == "/api/v1/context/paper/art_p1"
+
+
+async def test_get_paper_context_front_loads_implementations_dedups_and_caps_versions(monkeypatch):
+    async def api_payload(path, *, params=None):
+        assert path == "/api/v1/context/paper/art_qlora"
+        return {
+            "id": "art_qlora",
+            "title": "QLoRA",
+            "summary_markdown": "## Long summary\n" + ("x" * 2000),
+            "authors": [{"name": "Tim Dettmers"}],
+            "resources": [
+                {
+                    "id": "art_gh_qlora",
+                    "kind": "codebase",
+                    "url": "https://github.com/artidoro/qlora",
+                },
+                {
+                    "id": "art_ds_oasst",
+                    "kind": "dataset",
+                    "url": "https://huggingface.co/datasets/OpenAssistant/oasst1",
+                },
+            ],
+            "implementations": {
+                "official_code": [
+                    {
+                        "id": "art_gh_qlora",
+                        "title": "artidoro/qlora",
+                        "url": "https://github.com/artidoro/qlora",
+                    }
+                ],
+                "library_implementations": [
+                    {
+                        "repo": "huggingface/peft",
+                        "path": "src/peft/tuners/lora/bnb.py",
+                        "symbol": "Linear4bit",
+                        "start_line": 42,
+                    }
+                ],
+            },
+            "versions": [
+                {"id": f"art_v{i}", "year": 2023 + i, "empty": "", "none_field": None}
+                for i in range(8)
+            ],
+        }
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_paper("art_qlora", view="context")
+    keys = list(result.keys())
+    assert keys.index("implementations") < keys.index("summary_markdown")
+    assert keys.index("resources") < keys.index("summary_markdown")
+    assert [r["id"] for r in result["resources"]] == ["art_ds_oasst"]
+    assert len(result["versions"]) == 5
+    assert result["versions_total"] == 8
+    assert result["versions_truncated"] is True
+    assert "empty" not in result["versions"][0]
+    assert "none_field" not in result["versions"][0]
+
+
+async def test_benchmark_resource_forwards_scale_code_weights_and_compacts_rows(monkeypatch):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append((path, params))
+        long_quote = "Q" * 320
+        return {
+            "benchmark": {"id": "bmk_gpqa", "name": "GPQA-Diamond", "paper_count": 50},
+            "cohorts": [
+                {
+                    "task": "qa",
+                    "metric_key": "accuracy",
+                    "higher_is_better": True,
+                    "split": "test",
+                    "points": [
+                        {
+                            "paper": "art_p1",
+                            "paper_id": "art_p1",
+                            "date": "2026-01-01",
+                            "published_date": "2026-01-01",
+                            "method": "FlyBy-8B (Llama-3.1-8B vs 70B)",
+                            "params_b": 8.0,
+                            "has_code": True,
+                            "has_weights": True,
+                            "provenance": "measured",
+                            "value": 61.5,
+                            "evidence": {"source_quote": long_quote, "provenance": "measured"},
+                        },
+                        {
+                            "paper_id": "art_p2",
+                            "method": "ClosedModel-4B",
+                            "params_b": 4.0,
+                            "has_code": False,
+                            "has_weights": True,
+                            "value": 70.0,
+                        },
+                        {
+                            "paper_id": "art_p3",
+                            "method": "CodeOnly-4B",
+                            "params_b": 4.0,
+                            "has_code": True,
+                            "has_weights": False,
+                            "value": 68.0,
+                        },
+                    ],
+                }
+            ]
+            + [
+                {
+                    "task": f"t{i}",
+                    "metric_key": "accuracy",
+                    "points": [{"value": 1.0}],
+                }
+                for i in range(25)
+            ],
+            "observations": {
+                "total": 1,
+                "items": [
+                    {
+                        "id": "obs_1",
+                        "work_id": "wrk_1",
+                        "paper_id": "art_p1",
+                        "claim_index": 0,
+                        "is_paper_local": False,
+                        "metric": "acc",
+                        "metric_label": "Accuracy",
+                        "task": "qa",
+                        "task_label": "QA",
+                        "value": 61.5,
+                        "numeric_value": 61.5,
+                        "method": "FlyBy-8B (Llama-3.1-8B vs 70B)",
+                        "params_b": 8.0,
+                        "has_code": True,
+                        "has_weights": True,
+                        "provenance": "measured",
+                        "evidence": {"source_quote": long_quote, "provenance": "measured"},
+                        "compute": {
+                            "label": "8x H100",
+                            "hardware": "H100",
+                            "quote": "Trained on 8x H100 for 48 hours...",
+                        },
+                    }
+                ],
+            },
+        }
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_resource(
+        "gpqa-diamond",
+        max_params_b=8.0,
+        has_code=True,
+        has_weights=True,
+    )
+    assert calls[0][0] == "/api/v1/benchmarks/gpqa-diamond"
+    assert calls[0][1]["max_params_b"] == 8.0
+    assert calls[0][1]["has_code"] is True
+    assert calls[0][1]["has_weights"] is True
+
+    scores = result["leaderboards"][0]["scores"]
+    assert [s["paper_id"] for s in scores] == ["art_p1"]
+    assert scores[0]["inferred_params_b"] == 8.0
+    assert "paper" not in scores[0]
+    assert "date" not in scores[0]
+    assert len(scores[0]["evidence"]["source_quote"]) <= 202
+    assert "provenance" not in scores[0]["evidence"]
+
+    obs = result["scores"]["items"]
+    assert len(obs) == 1
+    assert "quote" not in obs[0]["compute"]
+    assert obs[0]["compute"]["hardware"] == "H100"
+    assert "claim_index" not in obs[0]
+    assert "work_id" not in obs[0]
+    assert len(result["other_leaderboards"]) == 15
+    assert result["other_leaderboards_total"] == 21

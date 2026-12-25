@@ -360,6 +360,26 @@ def test_cli_errors_exit_cleanly(monkeypatch: pytest.MonkeyPatch, exc: Exception
         server.main(["search", "anything", "--json"])
 
 
+def test_cli_leaderboard_forwards_has_code_and_has_weights(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: list[dict[str, Any]] = []
+
+    async def fake_get_resource(**kwargs: Any) -> dict[str, Any]:
+        captured.append(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(tools, "get_resource", fake_get_resource)
+    server.main(
+        ["leaderboard", "gsm8k", "--max-params-b", "4", "--has-code", "--has-weights", "--json"]
+    )
+    assert len(captured) == 1
+    assert captured[0]["max_params_b"] == 4.0
+    assert captured[0]["has_code"] is True
+    assert captured[0]["has_weights"] is True
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+
+
 def test_note_cli_subcommand(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

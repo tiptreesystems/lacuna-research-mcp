@@ -443,3 +443,16 @@ async def test_tool_wrapper_preserves_discovery_metadata(monkeypatch: pytest.Mon
     assert [tool.model_dump() for tool in wrapped_tools] == [
         tool.model_dump() for tool in original_tools
     ]
+
+
+def test_server_instructions_welcome_ml_engineering_and_fit_codex_cap() -> None:
+    first_para = server.SERVER_INSTRUCTIONS.split("\n\n")[0]
+    assert len(first_para) <= 512
+    lower = server.SERVER_INSTRUCTIONS.lower()
+    assert "do not call lacuna for programming" not in lower
+    assert "local python" not in lower
+    for token in ("trl", "vllm", "cutlass", "model_lineage", "has_code"):
+        assert token in lower
+    search_doc = (tools.search_lacuna.__doc__ or "").lower()
+    assert "local python" not in search_doc
+    assert "gpu kernels" in search_doc
