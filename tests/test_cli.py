@@ -358,3 +358,32 @@ def test_cli_errors_exit_cleanly(monkeypatch: pytest.MonkeyPatch, exc: Exception
     monkeypatch.setattr(tools, "search_lacuna", boom)
     with pytest.raises(SystemExit, match=str(exc)):
         server.main(["search", "anything", "--json"])
+
+
+def test_note_cli_subcommand(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_submit_note(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {"recorded": True, "id": "nte_1234", "subject": kwargs["subject"]}
+
+    monkeypatch.setattr(tools, "submit_lacuna_note", fake_submit_note)
+    server.main(
+        [
+            "note",
+            "gsm8k",
+            "ThinkFuse uses a 200-example subsample.",
+            "--task-context",
+            "Auditing GSM8K",
+            "--json",
+        ]
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert out["recorded"] is True
+    assert captured == {
+        "subject": "gsm8k",
+        "content": "ThinkFuse uses a 200-example subsample.",
+        "task_context": "Auditing GSM8K",
+    }

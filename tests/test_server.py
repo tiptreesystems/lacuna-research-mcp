@@ -115,16 +115,20 @@ def test_create_mcp_resolves_runtime_config_and_registers_tools(
     assert tuple(inspect.unwrap(tool) for tool in fake_mcp.tools) == (
         tools.TOOL_FUNCTIONS + tools.RETIRED_TOOL_FUNCTIONS
     )
-    assert len(tools.TOOL_FUNCTIONS) == 15
+    assert len(tools.TOOL_FUNCTIONS) == 16
     assert len(server.SERVER_INSTRUCTIONS.split("\n\n")[0]) <= 512
     listed_count = len(tools.TOOL_FUNCTIONS)
     assert fake_mcp.tool_titles[:listed_count] == [
         tools.TOOL_TITLES[f.__name__] for f in tools.TOOL_FUNCTIONS
     ]
-    # Every read-only GET tool gets non-destructive annotations carrying its title.
+    # Read-only GET tools carry readOnlyHint=True; note submission carries readOnlyHint=False.
     listed_annotations = fake_mcp.tool_annotations[:listed_count]
     assert [a.title for a in listed_annotations] == fake_mcp.tool_titles[:listed_count]
-    assert all(a.read_only_hint and not a.destructive_hint for a in listed_annotations)
+    assert all(not a.destructive_hint for a in listed_annotations)
+    for func, ann in zip(tools.TOOL_FUNCTIONS, listed_annotations, strict=True):
+        expected_read_only = func.__name__ != "submit_lacuna_note"
+        assert ann.read_only_hint is expected_read_only
+        assert ann.idempotent_hint is expected_read_only
     assert (
         config.RuntimeConfig(
             site_url="https://lacuna.example",
@@ -198,9 +202,10 @@ async def test_create_mcp_exposes_instructions_and_read_only_annotations() -> No
     for tool in listed:
         assert tool.title == tools.TOOL_TITLES[tool.name]
         assert tool.annotations is not None
-        assert tool.annotations.read_only_hint is True
+        expected_read_only = tool.name != "submit_lacuna_note"
+        assert tool.annotations.read_only_hint is expected_read_only
         assert tool.annotations.destructive_hint is False
-        assert tool.annotations.idempotent_hint is True
+        assert tool.annotations.idempotent_hint is expected_read_only
 
     tools_by_name = {tool.name: tool for tool in listed}
     assert tools_by_name["search_lacuna"].description.startswith("Search Lacuna's ML/AI corpus")

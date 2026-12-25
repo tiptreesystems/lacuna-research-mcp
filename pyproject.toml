@@ -1,6 +1,6 @@
 [project]
 name = "lacuna-research-mcp"
-version = "0.6.26"
+version = "0.6.27"
 description = "Search 2.3M ML and AI papers (arXiv, OpenReview), benchmark leaderboards, linked GitHub code and Hugging Face datasets/models, research directions, authors, and conference schedules."
 readme = "README.md"
 license = "MIT"
