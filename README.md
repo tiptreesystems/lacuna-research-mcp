@@ -1,51 +1,76 @@
 <!-- mcp-name: io.github.tiptreesystems/lacuna-research-mcp -->
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tiptreesystems/lacuna-research-mcp/main/assets/banner.svg" alt="Lacuna Research MCP — Empower your coding agent for machine learning research" width="100%" />
+  <img src="https://raw.githubusercontent.com/tiptreesystems/lacuna-research-mcp/main/assets/banner.svg" alt="Lacuna Research MCP: 2.3M ML papers, benchmark leaderboards, code, datasets, and research directions" width="100%" />
 </p>
 <p align="center">
+  <a href="https://pypi.org/project/lacuna-research-mcp/"><img src="https://img.shields.io/pypi/v/lacuna-research-mcp?color=0f766e&amp;label=PyPI" alt="PyPI version" /></a>
+  <a href="https://pypi.org/project/lacuna-research-mcp/"><img src="https://img.shields.io/pypi/dm/lacuna-research-mcp?color=0f766e&amp;label=downloads" alt="PyPI monthly downloads" /></a>
+  <a href="https://lacuna.tiptreesystems.com/api/mcp"><img src="https://img.shields.io/badge/API_key-not_required-15803d" alt="No API key required" /></a>
+  <a href="https://registry.modelcontextprotocol.io/?q=io.github.tiptreesystems%2Flacuna-research-mcp"><img src="https://img.shields.io/badge/MCP-stdio_%7C_HTTP-7C3AED" alt="MCP stdio and Streamable HTTP" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11+" /></a>
-  <a href="https://modelcontextprotocol.io/"><img src="https://img.shields.io/badge/MCP-server-7C3AED" alt="MCP server" /></a>
   <a href="https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license" /></a>
 </p>
 
 # Lacuna Research MCP
 
-[Lacuna](https://lacuna.tiptreesystems.com), built by [Tiptree Systems](https://tiptreesystems.com), is a research map of machine learning: a heterogeneous knowledge graph linking papers, research directions, authors, venues, institutions, and generated research proposals, with a source trail from every derived object back to the exact paper and page that produced it.
+[Lacuna](https://lacuna.tiptreesystems.com), built by [Tiptree Systems](https://tiptreesystems.com), is a research map of machine learning: a heterogeneous knowledge graph linking 2.3M ML and AI papers (arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, ACL), benchmark leaderboards, GitHub code, Hugging Face datasets and models, research directions, authors, venues, institutions, and generated research proposals, with a source trail back to the primary paper and page.
 
-Lacuna Research MCP gives AI researchers' coding agents:
+Lacuna Research MCP gives coding agents and terminal users:
 
-- **Generated research proposals.** Explore research ideas generated with [The Alien Space of Science](https://arxiv.org/abs/2603.01092).
-- **Research directions.** Navigate concept clusters with linked papers, authors, and proposals.
-- **Agent-ready literature.** Search recent papers in markdown with source links.
-- **Researcher intelligence.** Trace authors, publications, directions, impact, and related researchers.
-- **Landscape mapping.** Compare venues, institutions, leading researchers, and publication activity.
+- **Benchmark leaderboards and SOTA tables.** Query ML benchmarks (`gsm8k`, `aime-2025`, `IN-1K`, `MS-COCO`) with parameter-scale and regime filters, reproducibility metadata, and verbatim source quotes from each paper.
+- **Code, models, and datasets linked to papers.** Trace GitHub repositories, Hugging Face datasets and models, and Zenodo records to the papers that introduced or evaluated them (`official_code_for`, `dataset_for`), and read licensed READMEs and source files.
+- **2.3M ML and AI papers with licensed text and query excerpts.** Read Tiptree summaries, figures, concepts, full text on verified CC-licensed works (`CC BY`, `CC BY-SA`, `CC0`), and BM25-ranked query excerpts (`<=8,000` chars) with canonical arXiv, OpenReview, and DOI links on all others.
+- **Research directions and generated proposals.** Traverse 28,000+ concept-clustered directions and 25,000+ generated research proposals from [The Alien Space of Science](https://arxiv.org/abs/2603.01092).
+- **Authors, labs, venues, and conference schedules.** Inspect researcher output, institution rosters, and conference programs (for example NeurIPS, ICML, ICLR, CVPR, ACL).
+
+Try it in five seconds from any terminal with no API key or MCP setup:
+
+```bash
+uvx lacuna-research-mcp leaderboard gsm8k --max-params-b 8 --exclude-tool-assisted
+uvx lacuna-research-mcp paper 2205.14135
+uvx lacuna-research-mcp search "test-time training" --type paper --limit 5
+```
+
+### Interactive cards in MCP Apps
+
+Hosts that support [MCP Apps](https://modelcontextprotocol.io/) (such as Claude) render interactive Lacuna cards inline for papers, benchmark leaderboards, authors, directions, venues, and resources, with figures, filtered scores, and direct links back to Lacuna:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tiptreesystems/lacuna-research-mcp/main/assets/card-preview.svg" alt="Lacuna MCP Apps interactive paper and benchmark leaderboard cards" width="100%" />
+</p>
+
+### Trace code to papers with a source trail
 
 For example, trace an implementation to its recorded paper relationships:
 
 > Find the paper behind Dao-AILab/flash-attention. Show the recorded connection
 > to the repository and link the original paper.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tiptreesystems/lacuna-research-mcp/main/assets/code-to-paper.svg" alt="From code to a paper you can inspect: search resources, check identity, follow paper links, inspect sources" width="100%" />
+</p>
+
 This example follows **repository → recorded paper relationship → paper and sources**.
 Lacuna returns the `official_code_for` relationship to
 [FlashAttention](https://lacuna.tiptreesystems.com/work/flashattention-fast-and-memory-efficient-exact-attention/version/art_15dcb323b0ad4ce28209944c81d9c45c),
 with links to the repository and original paper. Inspect those sources to verify
-the connection. [Run the example](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/examples/README.md) or
+the connection. [Run the examples](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/examples/README.md) or
 [work through the notebook](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/examples/code_to_paper.ipynb).
 
-[Install](#install) · [Research skills](#research-skills) · [First use](#first-use) · [Tools](#what-it-exposes) · [API reference](#wrapped-apis) · [Configuration](#environment-variables)
+[Install](#install) · [CLI](#command-line-interface-cli) · [Research skills](#research-skills) · [First use](#first-use) · [Tools](#what-it-exposes) · [API reference](#wrapped-apis) · [Configuration](#environment-variables)
 
 ## Install
 
 ### Agent plugin for Cursor
 
-This repository also packages the hosted MCP connection and the two
+This repository also packages the hosted MCP connection and the nine
 [research skills](#research-skills) as an
 [Agent Plugin](https://agent-plugins.org/). Cursor supports this format.
 
 To test it locally, copy this repository to
 `~/.cursor/plugins/local/lacuna-research-mcp`, reload Cursor, and open
-**Customize** to check the two skills and the MCP connection. The plugin connects
+**Customize** to check the skills and the MCP connection. The plugin connects
 to `https://lacuna.tiptreesystems.com/api/mcp`; no local Python installation or
 Lacuna account is required. Enable either this connection or a manually configured
 Lacuna server to avoid duplicate tools.
@@ -270,15 +295,37 @@ python -m pip install -U pip
 python -m pip install -e .
 ```
 
+## Command-line interface (CLI)
+
+Running `lacuna-research-mcp` with no subcommand starts the stdio MCP server. Passing a subcommand queries Lacuna directly from your terminal or shell scripts. Output defaults to Markdown in an interactive terminal and JSON when piped; pass `--json`, `--compact`, or `--markdown` to force a format.
+
+```bash
+uvx lacuna-research-mcp search "diffusion distillation" --type paper --limit 5
+uvx lacuna-research-mcp benchmarks math --reproducible-only
+uvx lacuna-research-mcp leaderboard gsm8k --max-params-b 8 --exclude-tool-assisted
+uvx lacuna-research-mcp paper 2205.14135 --view benchmarks
+uvx lacuna-research-mcp resource Dao-AILab/flash-attention --view readme
+uvx lacuna-research-mcp schedule --venue neurips --year 2026 --query "attention"
+```
+
+Available subcommands: `search`, `benchmarks`, `leaderboard`, `paper`, `resource`, `direction`, `hypothesis`, `author`, `venue`, `institution`, `schedule`, and `serve`. Run `uvx lacuna-research-mcp <command> --help` for flags.
+
 ## Research skills
 
-The MCP server provides tools. These optional skills teach your agent how to use
-them for two research tasks:
+The MCP server provides tools. These nine optional skills teach your agent how to
+combine them for common ML research workflows:
 
 | Skill | Example request |
 | --- | --- |
+| [Build an audited SOTA table](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-sota-table/SKILL.md) | Compare open models under 8B parameters on GSM8K with verbatim source quotes and official code links. |
 | [Check prior work](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-prior-work/SKILL.md) | Before I implement token merging for a vision transformer, find the closest work and a baseline to include. |
+| [Check novelty](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-novelty-check/SKILL.md) | Has anyone tried combining trajectory-aware test-time fusion with small reasoning models? |
 | [Trace code to papers](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-code-to-paper/SKILL.md) | Which paper does Dao-AILab/flash-attention implement? Show the recorded relationship and sources. |
+| [Read a paper in context](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-paper-context/SKILL.md) | Explain arXiv:2603.01092, show its key figures, and place it among related work. |
+| [Map a research topic](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-research-map/SKILL.md) | Map what has been tried on test-time training and what open problems remain. |
+| [Write a literature review](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-literature-review/SKILL.md) | Write a literature review of LLM unlearning since 2023 with a comparison table. |
+| [Find researchers](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-find-researchers/SKILL.md) | Who works on world models at Mila, and what have they published recently? |
+| [Find code, datasets, and models](https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/skills/lacuna-find-resources/SKILL.md) | Find official code, Hugging Face weights, and evaluation datasets for long-context QA. |
 
 Connect the MCP server first. Then, with Node.js 22.20+ installed, run the
 [skills CLI](https://github.com/vercel-labs/skills) from your project:
@@ -287,10 +334,10 @@ Connect the MCP server first. Then, with Node.js 22.20+ installed, run the
 npx skills add tiptreesystems/lacuna-research-mcp
 ```
 
-Choose the skills and agent you use. To install only the code-to-paper workflow:
+Choose the skills and agent you use. To install only one workflow:
 
 ```bash
-npx skills add tiptreesystems/lacuna-research-mcp --skill lacuna-code-to-paper
+npx skills add tiptreesystems/lacuna-research-mcp --skill lacuna-sota-table
 ```
 
 Skills install to the current project by default. They don't install or configure
@@ -304,9 +351,10 @@ Ask one of the questions above in your connected agent, or try a reading-list qu
 > My list has FlashAttention and FlashAttention-2. What baselines or limitations
 > should I read about for long-context attention?
 
-For a reproducible example with no model API key, clone this repository and run:
+For reproducible examples with no model API key, clone this repository and run:
 
 ```bash
+uv run examples/sota_table.py --benchmark gsm8k --max-params-b 8 --format markdown
 uv run examples/code_to_paper.py
 ```
 
