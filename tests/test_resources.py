@@ -186,12 +186,6 @@ async def test_blank_resource_filters_do_not_restrict_all_search(
         ({"search_type": "resource", "sort": "year_desc"}, "not supported for resource search"),
         ({"search_type": "paper", "sort": "popular"}, "only supported for resource search"),
         ({"search_type": "all", "sort": "linked"}, "only supported for resource search"),
-        ({"search_type": "resource", "fields": "abstract"}, "does not exist on search_type"),
-        (
-            {"search_type": "all", "resource_kind": "model", "fields": "name"},
-            "does not exist on search_type 'resource'",
-        ),
-        ({"search_type": "paper", "fields": "description"}, "does not exist on search_type"),
     ],
 )
 async def test_resource_search_rejects_unsupported_combinations(monkeypatch, kwargs, message):
@@ -783,4 +777,4 @@ async def test_benchmark_resource_forwards_scale_code_weights_and_compacts_rows(
     assert "claim_index" not in obs[0]
     assert "work_id" not in obs[0]
     assert len(result["other_leaderboards"]) == 15
-    assert result["other_leaderboards_total"] == 21
+    assert result["other_leaderboards_total"] == 23

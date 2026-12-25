@@ -54,7 +54,7 @@ def extract_paper_id(value: str) -> str:
 
 _EXTERNAL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _PREFIXED_EXTERNAL_REF_RE = re.compile(
-    r"^(dataset|model|codebase|software|demo|github|huggingface|hf):"
+    r"^(dataset|datasets|model|models|codebase|software|repo|space|spaces|demo|github|huggingface|hf):"
     r"([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*)$",
     re.IGNORECASE,
 )
