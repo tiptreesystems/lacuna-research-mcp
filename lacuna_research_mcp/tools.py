@@ -1056,7 +1056,7 @@ async def get_direction_papers(
     sort: str = "default",
     date_from: str = "",
     date_to: str = "",
-    venue: str = "",
+    venue: str | list[str] = "",
     include_abstract: bool = False,
 ) -> dict[str, Any]:
     """Fetch paginated, filterable papers in a Lacuna research direction/cluster.
@@ -1065,7 +1065,9 @@ async def get_direction_papers(
     - `query`: keyword filter across paper title, abstract, and venue.
     - `sort`: "default", "recent" (newest first), "citations" (most cited), or "year_asc".
     - `date_from` / `date_to`: inclusive YYYY, YYYY-MM, or YYYY-MM-DD bounds.
-    - `venue`: conference/journal substring filter (e.g. "ICLR", "NeurIPS").
+    - `venue`: conference/journal substring filter; accepts a single venue,
+      comma-separated string, or list (e.g. "ICLR,NeurIPS" or ["ICLR", "NeurIPS"])
+      to match any listed venue.
     - `include_abstract`: return full abstracts in compact view (default False -> 240-char snippet).
 
     view selects the per-paper shape:
@@ -1088,8 +1090,13 @@ async def get_direction_papers(
         params["date_from"] = date_from.strip()
     if date_to.strip():
         params["date_to"] = date_to.strip()
-    if venue.strip():
-        params["venue"] = venue.strip()
+    venue_str = (
+        ",".join(str(v).strip() for v in venue if str(v).strip())
+        if isinstance(venue, list)
+        else str(venue or "").strip()
+    )
+    if venue_str:
+        params["venue"] = venue_str
     if include_abstract:
         params["include_abstract"] = True
     payload = await api_payload(
@@ -1367,39 +1374,46 @@ async def get_resource(
     """Fetch a Lacuna research resource: a code repository, dataset, model, demo,
     or benchmark.
 
-    Accepts a resource ID (art_...), a Lacuna /resource/... URL, a direct
-    owner/repo slug ("NVIDIA/cutlass", "nvidia/OpenMathReasoning"),
-    a prefixed provider key ("dataset:org/name"), or a Hugging Face / GitHub URL.
-    For a benchmark, pass its ID (bmk_...), its Lacuna /benchmark/... URL, or
-    just its name ("gsm8k", "IN-1K", "MS-COCO").
+    [All resources]
+    - `resource_id_or_url`: resource ID (`art_...`), Lacuna `/resource/...` URL,
+      owner/repo slug (`"NVIDIA/cutlass"`, `"nvidia/OpenMathReasoning"`), prefixed
+      key (`"dataset:org/name"`, `"model:org/name"`), GitHub/HF URL, OR benchmark
+      ID (`bmk_...`), `/benchmark/...` URL, or name (`"gsm8k"`, `"IN-1K"`, `"coco"`).
+    - `view`, `query`, `limit`, `offset`: control response slice, filtering, and paging.
 
-    For repositories, datasets, models and demos, `view` selects the slice:
-    - "context" (default, ~8-12 KB): compact brief with overview, quickstart
-      snippets, repo_map, compact model/dataset/kernel summary, top publications,
-      benchmarks, truthful `available_views`, and `available_sections` counts.
-      Pass `query` for top matches.
-    - "symbols": filterable, paged polyglot AST API symbols (`path`, `query`,
-      `limit`, `offset`).
-    - "config": full untruncated model config/lineage/sibling diffs, dataset
-      profile/playbook/splits, or kernel playbook.
-    - "readme": Markdown README / card text (`offset`, `max_chars`).
-    - "tree": repository file tree (`path`, `query`, `limit`, `offset`).
-    - "search": intra-repo code/doc search (`query`, optional `path`, `limit`, `offset`).
-    - "file": read a specific source/config file (`path`, `offset`, `max_chars`).
-    - "full": raw upstream resource record (respects `max_chars`).
+    [Repos / Datasets / Models / Demos]
+    - `view`:
+      - `"context"` (default, ~8-12 KB): compact brief with overview, quickstart
+        snippets, repo_map, compact model/dataset/kernel summary, publications,
+        benchmarks, truthful `available_views`, and `available_sections` counts.
+        Pass `query` for top matches.
+      - `"symbols"`: filterable, paged polyglot AST API symbols (`path`, `query`,
+        `limit`, `offset`).
+      - `"config"`: full untruncated model config/lineage/sibling diffs, dataset
+        profile/playbook/splits, or kernel playbook.
+      - `"readme"`: Markdown README / card text (`offset` in chars, `max_chars`).
+      - `"tree"`: repository file tree (`path`, `query`, `limit`, `offset` in items).
+      - `"search"`: intra-repo code/doc search (`query`, optional `path`, `limit`, `offset` in items).
+      - `"file"`: read a specific source/config file (`path`, `offset` in chars, `max_chars`).
+      - `"full"`: raw upstream resource record (respects `max_chars`).
+    - Parameters: `path`, `max_chars` (ignored for benchmarks).
 
-    For benchmarks (kind "benchmark"), `view` controls granularity:
-    - "overview" (~4 KB): facets + full cohort directory (tasks, metrics, splits,
-      regimes, best scores, counts) — zero individual rows.
-    - "context" (default, ~12 KB): top 3 matching leaderboards (`limit`/`offset`
-      rows; pass `include_quotes=True` for verbatim evidence quotes),
-      `other_leaderboards` directory, and compact `reproducible_baseline_summary`.
-      Filter with `task`, `metric`, `split`, `regime`, `role`, `provenance`,
-      `query`, `sort="year"`, `max_params_b`, `has_code`, `has_weights`, and
-      `exclude_tool_assisted`.
-    - "scores": paged raw paper observations (`limit`/`offset`, verbatim quotes).
-    - "baseline": full untruncated `evaluation_protocol`, `reproducible_baseline`,
-      `verified_posttrain_recipes`, and `significance_cards`.
+    [Benchmarks only]
+    - `view`:
+      - `"overview"` (~4-5 KB): facets + full cohort directory (tasks, metrics,
+        splits, regimes, best scores, counts) — zero individual rows.
+      - `"context"` (default, ~12 KB): top 3 matching leaderboards (`limit`/`offset`
+        rows; pass `include_quotes=True` for verbatim evidence quotes),
+        `other_leaderboards` directory, and compact `reproducible_baseline_summary`.
+      - `"scores"`: paged raw paper observations (`limit`/`offset`, verbatim quotes).
+      - `"baseline"`: full untruncated `evaluation_protocol`, `reproducible_baseline`,
+        `verified_posttrain_recipes`, and `significance_cards`.
+      - `"full"`: complete upstream benchmark record.
+    - Parameters: `task`, `metric`, `split`, `regime`, `role`
+      (`"proposed"|"baseline"|"ablation"|"unclear"`), `provenance`
+      (`"measured"|"quoted"|"unclear"`), `sort` (`"score"|"year"`),
+      `max_params_b`, `has_code`, `has_weights`, `exclude_tool_assisted`,
+      `include_quotes`.
     """
     if is_benchmark_reference(resource_id_or_url):
         return await _benchmark_resource(
@@ -1824,7 +1838,12 @@ def _annotate_and_filter_points(
 def _leaderboard_heading(cohort: dict[str, Any]) -> dict[str, Any]:
     keys = ("task", "metric_key", "metric_label", "unit", "higher_is_better", "split", "regime")
     heading = {key: cohort[key] for key in keys if cohort.get(key) is not None}
-    heading["scores_total"] = len(cohort.get("points") or [])
+    raw_total = cohort.get("points_total")
+    heading["scores_total"] = (
+        int(raw_total)
+        if isinstance(raw_total, int | float) and not isinstance(raw_total, bool)
+        else len(cohort.get("points") or [])
+    )
     return heading
 
 
@@ -1833,6 +1852,7 @@ def _leaderboard(
     sort: str,
     limit: int,
     *,
+    offset: int = 0,
     query: str = "",
     max_params_b: float | None = None,
     has_code: bool = False,
@@ -1861,7 +1881,16 @@ def _leaderboard(
         result["scores_matching_filter"] = len(scored)
     if cohort.get("protocol_note"):
         result["protocol_note"] = cohort["protocol_note"]
-    compact_scores = [_compact_benchmark_point(point) for point in scored[:limit]]
+    server_paged = "points_offset" in cohort
+    page_points = scored[:limit] if server_paged else scored[offset : offset + limit]
+    if offset > 0:
+        result["scores_offset"] = offset
+    next_off = cohort.get("next_points_offset") if server_paged else (
+        offset + len(page_points) if offset + len(page_points) < len(scored) else None
+    )
+    if next_off is not None:
+        result["next_scores_offset"] = next_off
+    compact_scores = [_compact_benchmark_point(point) for point in page_points]
     return {**result, "order": order, "scores": compact_scores}
 
 
@@ -2028,6 +2057,7 @@ async def _benchmark_resource(
                 cohort,
                 norm_sort,
                 limit,
+                offset=offset,
                 query=filters.get("q", ""),
                 max_params_b=max_params_b,
                 has_code=has_code,
@@ -2129,6 +2159,26 @@ def _entity_not_found_candidates(
     }
 
 
+def _preserve_canonical_author_id(payload: dict[str, Any], requested_id: str) -> None:
+    server_id = str(payload.get("author_id") or payload.get("id") or "").strip()
+    if server_id.startswith("aut_"):
+        payload["author_id"] = server_id
+        if requested_id != server_id and not requested_id.startswith("aut_"):
+            payload.setdefault("resolved_from_name", requested_id)
+    else:
+        payload["author_id"] = requested_id
+
+
+def _preserve_canonical_institution_key(payload: dict[str, Any], requested_key: str) -> None:
+    server_key = str(payload.get("institution_key") or payload.get("id") or "").strip()
+    if re.fullmatch(r"[0-9a-f]{12}", server_key):
+        payload["institution_key"] = server_key
+        if requested_key != server_key and not re.fullmatch(r"[0-9a-f]{12}", requested_key):
+            payload.setdefault("resolved_from_name", requested_key)
+    else:
+        payload["institution_key"] = requested_key
+
+
 async def get_author_papers(
     author_id_or_url: AuthorRef,
     limit: int = DEFAULT_AUTHOR_LIST_LIMIT,
@@ -2157,7 +2207,7 @@ async def get_author_papers(
         )
         payload["resolved_from_name"] = author_id
         author_id = resolved_id
-    payload["author_id"] = author_id
+    _preserve_canonical_author_id(payload, author_id)
     return _filter_embedded_papers(payload)
 
 
@@ -2190,7 +2240,7 @@ async def get_author_directions(
         )
         payload["resolved_from_name"] = author_id
         author_id = resolved_id
-    payload["author_id"] = author_id
+    _preserve_canonical_author_id(payload, author_id)
     return payload
 
 
@@ -2247,7 +2297,7 @@ async def get_author_context(
         )
         payload["resolved_from_name"] = author_id
         author_id = resolved_id
-    payload["author_id"] = author_id
+    _preserve_canonical_author_id(payload, author_id)
     return _filter_embedded_papers(payload)
 
 
@@ -2280,7 +2330,7 @@ async def get_author_neighbors(
         )
         payload["resolved_from_name"] = author_id
         author_id = resolved_id
-    payload["author_id"] = author_id
+    _preserve_canonical_author_id(payload, author_id)
     return payload
 
 
@@ -2365,7 +2415,7 @@ async def get_institution_context(
         )
         payload["resolved_from_name"] = institution_key
         institution_key = resolved_key
-    payload["institution_key"] = institution_key
+    _preserve_canonical_institution_key(payload, institution_key)
     return payload
 
 
@@ -2392,7 +2442,7 @@ async def get_institution_authors(
         f"/api/v1/institutions/{path_segment(institution_key)}/authors",
         params={"limit": limit, "offset": offset},
     )
-    payload["institution_key"] = institution_key
+    _preserve_canonical_institution_key(payload, institution_key)
     return payload
 
 
@@ -2640,6 +2690,8 @@ async def search_conference_schedule(
         params["event_type"] = event_type.strip()
     if session.strip():
         params["session"] = session.strip()
+    if include_breaks:
+        params["include_breaks"] = True
     try:
         payload = await api_payload(
             f"/api/v1/venues/{path_segment(venue_key)}/{resolved_year}/schedule",

@@ -142,3 +142,81 @@ async def test_conference_schedule_views_overview_sessions_papers(
         await tools.search_conference_schedule(venue="neurips", year=2026, view=v)  # type: ignore[arg-type]
 
     assert seen_views == ["overview", "sessions", "papers"]
+
+
+async def test_benchmark_compact_preserves_scores_total_and_offset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "benchmark": {"id": "bmk_coco", "name": "COCO", "url": "/benchmark/coco"},
+            "cohorts": [
+                {
+                    "task": "object-detection",
+                    "metric_key": "box_ap",
+                    "metric_label": "Box AP",
+                    "higher_is_better": True,
+                    "points_total": 283,
+                    "points_offset": 5,
+                    "next_points_offset": 10,
+                    "points": [
+                        {"method": "M6", "value": 61.0},
+                        {"method": "M7", "value": 60.5},
+                    ],
+                }
+            ],
+            "observations": {"total": 283, "items": []},
+        }
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    res = await tools.get_resource("coco", view="context", limit=5, offset=5)
+    lb = res["leaderboards"][0]
+    assert lb["scores_total"] == 283
+    assert lb["scores_offset"] == 5
+    assert lb["next_scores_offset"] == 10
+    assert [s["method"] for s in lb["scores"]] == ["M6", "M7"]
+
+
+async def test_schedule_forwards_include_breaks_and_direction_multi_venue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        seen.append((path, params))
+        return {"events": [], "papers": [], "total": 0}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    await tools.search_conference_schedule(
+        venue="neurips", year=2026, view="sessions", include_breaks=True
+    )
+    await tools.get_direction_papers(42, venue=["ICLR", "NeurIPS"])
+
+    assert seen[0][1] is not None and seen[0][1]["include_breaks"] is True
+    assert seen[1][1] is not None and seen[1][1]["venue"] == "ICLR,NeurIPS"
+
+
+async def test_author_and_institution_preserve_canonical_id_on_direct_200(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_api_payload(path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        if "/authors/" in path:
+            return {"author_id": "aut_cfinn123", "papers": [], "papers_total": 0}
+        if "/context/author/" in path:
+            return {"type": "author", "id": "aut_cfinn123", "name": "Chelsea Finn"}
+        return {"type": "institution", "id": "4dcec9f61a19", "name": "Mila"}
+
+    monkeypatch.setattr(tools, "api_payload", fake_api_payload)
+
+    papers = await tools.get_author_papers("Chelsea Finn", limit=5)
+    ctx = await tools.get_author_context("Chelsea Finn")
+    inst = await tools.get_institution_context("Mila")
+
+    assert papers["author_id"] == "aut_cfinn123"
+    assert papers["resolved_from_name"] == "Chelsea Finn"
+    assert ctx["author_id"] == "aut_cfinn123"
+    assert ctx["resolved_from_name"] == "Chelsea Finn"
+    assert inst["institution_key"] == "4dcec9f61a19"
+    assert inst["resolved_from_name"] == "Mila"
