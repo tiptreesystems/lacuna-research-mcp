@@ -26,26 +26,32 @@ from lacuna_research_mcp.views import (
 # characters, which is all some MCP clients (e.g. Codex) surface. Scope and the
 # per-question routes follow after that boundary.
 SERVER_INSTRUCTIONS = (
-    "Lacuna is Tiptree Systems' read-only graph of ML and AI research: 2.3M papers "
-    "(arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, ACL), benchmark leaderboards, "
-    "linked GitHub code and Hugging Face datasets/models, research directions, "
-    "authors, labs, conference schedules, and hypotheses. Full text is served only "
-    "for verified CC BY, CC BY-SA, or CC0 works (with license_url); other papers "
-    "return relevant query excerpts and source links. When a Lacuna entity "
-    "informs an answer, cite its canonical Lacuna URL."
-    "\n\nScope and boundaries: ML and AI research only. Lacuna has no reference "
-    "lists or citation graph. Do not call Lacuna for programming errors, PyTorch "
-    "or CUDA stack traces, CLI flags, local Python/SQL/React/Docker/LaTeX coding "
-    "tasks (even when they mention Hugging Face, FineWeb, flash_attn, vLLM, or "
-    "GSM8K), clinical medicine, clinical trials, econometrics, wet-lab biology, "
-    "biographies, news, or non-research web queries; answer those from coding "
-    "knowledge or other sources. For conferences commonly known by an acronym, "
-    "search using the standard acronym (for example, NeurIPS, ICML, ICLR, CVPR, "
-    "or ACL); expanded conference names may not be indexed."
+    "Lacuna is Tiptree Systems' read-only graph of ML/AI research and "
+    "implementations: 2.3M papers (arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, "
+    "ACL), benchmark leaderboards, indexed GitHub codebases, Hugging Face datasets "
+    "and models (configs and lineage), directions, authors, labs, conference "
+    "schedules, and hypotheses. Full text is served for verified CC BY/BY-SA/CC0 "
+    "works; others return query excerpts and links. When a Lacuna entity informs an "
+    "answer, cite its canonical Lacuna URL."
+    "\n\nScope and boundaries: ML and AI research, models, datasets, benchmarks, "
+    "and ML engineering implementations. Call Lacuna when implementing, "
+    "reproducing, or configuring ML methods, post-training pipelines (SFT, DPO, "
+    "GRPO, RLVR in trl, verl, open-instruct), GPU kernels (cutlass, "
+    "flash-attention, DeepGEMM), inference engines (vllm, sglang), Hugging Face "
+    "checkpoints (stop tokens, chat templates, parameter scale, base-model "
+    "lineage), or dataset splits/schemas. Lacuna has no reference lists or "
+    "citation graph, and does not cover non-ML web/SQL/UI syntax errors, "
+    "clinical trials, wet-lab biology, econometrics, biographies, or news. For "
+    "conferences commonly known by an acronym, search using the standard acronym "
+    "(for example, NeurIPS, ICML, ICLR, CVPR, or ACL); expanded conference names "
+    "may not be indexed."
     "\n\nChoose the route by the question. When the question is about people or "
     "a field, do not stop at a list of papers:"
     "\n- One known paper (arXiv ID, DOI, or an arXiv, DOI or OpenReview URL): "
-    "get_paper accepts these directly. Its default view is a summary; "
+    "get_paper accepts these directly. Its default context view puts 3-tier "
+    "implementations (official_code, library_implementations with path/symbol/"
+    "start_line in repos like huggingface/trl or vllm-project/vllm, and "
+    "community_implementations) and linked resources near the top; "
     'view="fulltext" returns licensed full text (CC BY, CC BY-SA, or CC0 with '
     "license_url) or BM25-ranked relevant query excerpts (up to 8,000 chars, "
     'capped at 25% of the paper) plus canonical source links. Pass query="..." '
@@ -53,7 +59,9 @@ SERVER_INSTRUCTIONS = (
     '\n- Literature on a topic: search_lacuna(search_type="paper"), then '
     "get_paper on the few results that matter."
     "\n- Benchmarks, leaderboards or SOTA numbers: get_resource with the "
-    'benchmark\'s name (for example "gsm8k", "IN-1K", "MS-COCO"), or '
+    'benchmark\'s name (for example "gsm8k", "IN-1K", "MS-COCO", "gpqa-diamond"), '
+    "optionally filtering with max_params_b, has_code=True, has_weights=True, or "
+    "exclude_tool_assisted=True (results also list sibling variants), or call "
     "search_benchmarks to find a benchmark by topic or modality. For every score "
     "one paper reports, with verbatim source quotes and compute details, use "
     'get_paper(view="benchmarks").'
@@ -75,9 +83,13 @@ SERVER_INSTRUCTIONS = (
     "\n- Code, datasets or models: pass a GitHub/HF owner/repo slug directly to "
     'get_resource, or call search_lacuna(search_type="resource", '
     'resource_kind="codebase"|"dataset"|"model", sort="popular"|"linked"|"relevance"). '
-    "Full README and file text are served only for resources with a verified "
-    "open-source or Creative Commons license; other resources return bounded "
-    'previews or view="search" snippets and canonical links.'
+    'For indexed codebases (check available_views), use view="tree", '
+    'view="search" (with query=...), and view="file" (with path=...) to read '
+    "implementations directly. Models return model_config and model_lineage "
+    "(ancestor_chain, derived_models); datasets return dataset_profile and "
+    "dataset_playbook. Full README and file text are served only for resources "
+    "with a verified open-source or Creative Commons license; other resources "
+    'return bounded previews or view="search" snippets and canonical links.'
     "\n- Missing context, caveats, duplicates, or tool suggestions: before "
     "finishing, call submit_lacuna_note(subject, content, task_context) "
     "whenever you verify an unlinked repo/model/paper, a benchmark protocol "
