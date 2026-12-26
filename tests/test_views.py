@@ -20,7 +20,7 @@ def _extract_card_module_script() -> str:
 def test_card_html_wires_clickable_title_figures_utm_and_fulltext_upgrade() -> None:
     html = card_html()
     assert 'u.searchParams.set("utm_source", "mcp_card")' in html
-    assert 'u.searchParams.set("utm_medium", "mcp")' in html
+    assert 'u.searchParams.set("utm_medium", "mcp_card")' in html
     assert 'image.classList.add("clickable")' in html
     assert '$("title").replaceChildren(linkNode(card.title, card.url))' in html
     assert "Open paper, figures & code on Lacuna ↗" in html
@@ -166,8 +166,8 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert out["bmkOpenText"] == "Compare 2,990 scores on Lacuna ↗"
     assert out["figClickable"] is True
     assert out["opened"] == [
-        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp",
-        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp",
-        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp",
-        "https://lacuna.tiptreesystems.com/benchmark/gsm8k?utm_source=claude&utm_medium=mcp",
+        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
+        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
+        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
+        "https://lacuna.tiptreesystems.com/benchmark/gsm8k?utm_source=claude&utm_medium=mcp_card",
     ]
