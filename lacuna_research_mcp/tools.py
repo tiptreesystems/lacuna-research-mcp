@@ -568,100 +568,62 @@ async def search_lacuna(
     resources (GitHub code repositories, Hugging Face datasets and models,
     demos, and benchmark leaderboards).
 
-    Scope covers ML and AI research, open-source ML implementations, models,
-    datasets, and benchmarks (including training frameworks, GPU kernels,
-    inference engines, model configs/lineage, and dataset schemas). Do not call
-    this for non-ML web/SQL/UI syntax errors, clinical trials, wet-lab biology,
-    econometrics, biographies, or general news queries.
+    Scope covers ML/AI research, GPU/accelerator hardware architecture and
+    systems performance papers (arXiv cs.AR, cs.PF: GPU microbenchmarking,
+    Tensor Cores, memory hierarchy, compilers), open-source ML
+    implementations, models, datasets, and benchmarks (including training
+    frameworks, GPU kernels such as NVIDIA/cutlass, deepseek-ai/DeepGEMM,
+    flashinfer-ai/flashinfer, and triton-lang/triton, inference engines,
+    model configs/lineage, and dataset schemas). Do not call this for non-ML
+    web/SQL/UI syntax errors, clinical trials, wet-lab biology, econometrics,
+    biographies, or general news.
 
-    Start here for any question without an ID, EXCEPT:
-    - If you already have an arXiv ID, DOI, or arXiv/DOI/OpenReview URL, call
-      get_paper directly.
-    - For scores, leaderboards or SOTA on a benchmark you can name, call
-      get_resource with that name (or search_benchmarks to discover one).
+    Start here when you do not already have an ID. If you have an arXiv ID,
+    DOI, or arXiv/DOI/OpenReview URL, call get_paper directly (or pass it as
+    query to fetch that exact paper); for leaderboards/SOTA on a named
+    benchmark, call get_resource directly (or search_benchmarks to discover
+    one).
 
-    Set search_type to match the question (do not default to "paper" for
-    non-paper questions): paper for literature; cluster for a research
-    direction ("who works on X", "what is the state of X", field maps — then
-    call get_direction); author, institution or venue for a person, a lab or a
-    conference; hypothesis for open research ideas; resource for code,
-    datasets, models and benchmarks. Then pass a result's id or url to the
-    matching detail tool (get_paper, get_direction, get_author_context,
-    get_resource, etc.).
+    Set search_type to match the question (`all`, `paper`, `cluster`,
+    `author`, `institution`, `venue`, `hypothesis`, or `resource`):
+    - `paper`: literature (returns canonical Lacuna `url` and `identifiers`;
+      set `include_snippet=True` for an abstract/summary excerpt, then call
+      get_paper). Always link `[Title](url)` when citing papers.
+    - `cluster`: research directions ("who works on X", field maps -> get_direction).
+    - `author` / `institution` / `venue`: people, labs, conferences.
+    - `hypothesis`: novel ML/AI research ideas (`search_type="hypothesis"` -> get_hypothesis).
+    - `resource`: linked GitHub codebases, Hugging Face datasets/models, demos,
+      and benchmarks (-> get_resource).
 
-    A query that is an arXiv ID, a DOI, or an arXiv, DOI or OpenReview URL
-    returns that exact paper. Paper results carry `url` (the canonical Lacuna
-    work page with interactive summary, extracted figures, linked code, and
-    benchmark scores — always link `[Title](url)` when citing results to the
-    user) and `identifiers` (arXiv ID, DOI, OpenReview URL for
-    cross-referencing).
+    Resources & benchmarks:
+    - `resource_kind` accepts `codebase`, `dataset`, `model`, `demo` (one or a
+      list), or `benchmark` (standalone only; cannot combine with other kinds,
+      provider, tags, dates, or venue). Use `resource_kind="dataset"` with
+      `provider="huggingface"` for training/eval datasets, `"codebase"` for
+      implementations, and `"model"` for checkpoints.
+    - `provider` accepts `github`, `huggingface`, or `zenodo` (setting
+      `resource_kind` or `provider` restricts results to resources).
+    - `tag` / `exclude_tag` filter Lacuna labels (e.g. `stage:sft`,
+      `role:sft-dataset`, `domain:math-reasoning`,
+      `exclude_tag="hygiene:eval-holdout"`).
+    - Benchmark-only filters: `task`, `modality`, `family`,
+      `reproducible_only=True` (allows `query=""`; `sort`: `relevance`,
+      `popular`, or `trending`).
 
-    For novel ML/AI research ideas, use search_type="hypothesis", then
-    get_hypothesis on promising results.
-
-    search_type accepts all, cluster, paper, author, institution, venue,
-    hypothesis, or resource. Use paper for literature and get_paper to read a
-    result. Use other sources for biographies, news, and non-research web
-    content.
-
-    include_snippet=True adds a short summary or abstract excerpt to each paper.
-
-    Benchmarks: resource_kind="benchmark" searches evaluation benchmarks by name
-    or topic ("gsm8k", "mathematical reasoning", "medical imaging"). Call
-    get_resource on a result's id for its leaderboards. Narrow with task
-    ("mathematical-reasoning"), modality (vision, language, video, audio,
-    multimodal, tabular, graph, code), family ("imagenet"), or
-    reproducible_only=True for benchmarks with a verified open-weights baseline;
-    with any of these, query may be "". sort accepts relevance, popular (most
-    papers) or trending (recent papers). Search benchmarks on their own: other
-    kinds, provider, tags, dates and venue do not apply to them.
-
-    Resources: search_type="resource" searches GitHub repositories, Hugging
-    Face training & evaluation datasets/models, and Zenodo records that Lacuna
-    has linked to at least one paper. Use resource_kind="dataset" (with
-    provider="huggingface") to find training corpora, fine-tuning/RL mixtures,
-    or evaluation datasets; resource_kind="codebase" for implementations; and
-    resource_kind="model" for released checkpoints. resource_kind accepts
-    codebase, dataset, model, demo (one value or a list), or benchmark;
-    provider accepts github, huggingface, or zenodo. Both filters require search_type "resource"
-    or "all" (with either filter set, only resources are returned). Each result
-    includes external `url`, Lacuna `context_url`, `access` (public vs gated),
-    `license`, `stars`, `downloads`, `likes`, and `linked_paper_count`; call
-    get_resource on its id to inspect its README/card excerpt, tags, and linked
-    papers (`dataset_for` when a paper introduced the dataset vs `uses_dataset`
-    when independent papers trained or evaluated on it). tag and exclude_tag
-    filter on Lacuna's own labels, for example stage:sft, role:sft-dataset,
-    domain:math-reasoning, modality:text, or exclude_tag="hygiene:eval-holdout"
-    to keep evaluation data out of a training search; results list theirs in
-    `canonical_tags`. Resource search supports sort="relevance" (default),
-    "popular" (by stars/downloads), "linked" (by linked paper count), or
-    "updated"; it does not support date_from/date_to, venue, year sorting, or
-    semantic ranking.
-
-    ranking_profile accepts:
-    - default / lexical (default): production ranking; relevance-sorted paper
-      searches combine lexical and semantic retrieval when fields is unset.
-    - semantic: conceptual paper retrieval; supported for paper and all.
-    - bm25_title_abstract / bm25: lexical paper matching over those fields.
-
-    sort accepts relevance (default), year_desc, or year_asc for paper/general
-    searches, and relevance (default), popular, linked, or updated for resource
-    searches. Semantic ranking cannot use year sorting; constrain recency with
-    date_from/date_to instead.
-    date_from and date_to are inclusive YYYY, YYYY-MM, or YYYY-MM-DD bounds.
-    venue filters by conference acronym or venue key (for example "NeurIPS" or
-    "ICLR"); constrain years with date_from/date_to rather than appending a year
-    or track label.
-    author_id_or_url constrains a paper search to one author. Pass an author ID
-    or Lacuna author page URL; it requires search_type="paper".
-
-    fields optionally restricts and weights lexical fields, for example
-    "title^4,abstract". Supported names are title, abstract, summary, concepts,
-    name, top_names, and venue, plus description, topics, provider_key, and
-    paper_titles for resources (a resource's title already includes its
-    description, topics, README text, and linked paper titles). Fields must
-    exist on the selected search_type, weights must be within
-    0 < weight <= 100, and fields cannot be combined with semantic ranking.
+    Ranking, sorting & filters:
+    - `ranking_profile`: `default`/`lexical` (hybrid lexical+semantic for
+      relevance-sorted papers when `fields` is unset), `semantic` (paper/all
+      only; no year sort or `fields`), or `bm25_title_abstract`/`bm25`.
+    - `sort`: `relevance` (default), `year_desc`, `year_asc` for papers/all;
+      `relevance`, `popular`, `linked`, `updated` for resources.
+    - `date_from` / `date_to`: inclusive YYYY, YYYY-MM, or YYYY-MM-DD bounds.
+    - `venue`: conference acronym or venue key (e.g. "NeurIPS", "ICLR"); pass
+      years via `date_from`/`date_to`.
+    - `author_id_or_url`: restrict `search_type="paper"` to one author.
+    - `fields`: optional lexical field weights (e.g. `"title^4,abstract"`;
+      0 < weight <= 100; supported: title, abstract, summary, concepts, name,
+      top_names, venue, plus description, topics, provider_key, paper_titles
+      for resources).
     """
     normalized_type = _normalize_search_type(search_type)
     if author_id_or_url is not None and normalized_type != "paper":
