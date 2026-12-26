@@ -590,8 +590,11 @@ async def search_lacuna(
     get_resource, etc.).
 
     A query that is an arXiv ID, a DOI, or an arXiv, DOI or OpenReview URL
-    returns that exact paper. Paper results carry `identifiers` (arXiv ID, DOI,
-    OpenReview URL where known), which other research tools accept.
+    returns that exact paper. Paper results carry `url` (the canonical Lacuna
+    work page with interactive summary, extracted figures, linked code, and
+    benchmark scores — always link `[Title](url)` when citing results to the
+    user) and `identifiers` (arXiv ID, DOI, OpenReview URL for
+    cross-referencing).
 
     For novel ML/AI research ideas, use search_type="hypothesis", then
     get_hypothesis on promising results.
@@ -788,7 +791,32 @@ async def search_lacuna(
         params["include_snippet"] = True
 
     payload = await api_payload("/api/v1/search", params=params)
-    return _filter_embedded_papers(payload)
+    return _clean_search_paper_urls(_filter_embedded_papers(payload))
+
+
+_WORK_VERSION_SUFFIX_RE = re.compile(r"(/work/[^/?#]+(?:/wrk_[^/?#]+)?)/version/art_[^/?#]+$")
+
+
+def _clean_search_paper_urls(payload: dict[str, Any]) -> dict[str, Any]:
+    """Use the canonical ``/work/<slug>`` URL on paper search hits instead of
+    redirecting ``/version/art_...`` URLs; ``id``/``artifact_id`` still carry
+    the matched version ID.
+    """
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return payload
+    cleaned_results = []
+    for item in results:
+        if (
+            isinstance(item, dict)
+            and item.get("type") == "paper"
+            and isinstance(item.get("url"), str)
+        ):
+            new_url = _WORK_VERSION_SUFFIX_RE.sub(r"\1", item["url"])
+            if new_url != item["url"]:
+                item = {**item, "url": new_url}
+        cleaned_results.append(item)
+    return {**payload, "results": cleaned_results}
 
 
 def _work_to_paper(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1169,7 +1197,9 @@ async def get_paper(
       and capped at 25% of the paper, non-paginatable) plus canonical links to
       arXiv, OpenReview, or DOI. Pass `query` (for example `"sliding window
       attention"` or `"GRPO loss equation"`) to target specific sections,
-      equations, or tables.
+      equations, or tables. When citing the paper to the user, link `paper.url`
+      (the Lacuna work page with interactive figures, summary, benchmarks, and
+      code) rather than only `canonical_source_url`.
     - "benchmarks": every benchmark score the paper reports, split into its own
       results (`proposed`) and the ones it compares against (`comparators`),
       each with a verbatim source quote, plus training and evaluation compute
