@@ -49,6 +49,40 @@ async def test_search_preserves_paper_identity(monkeypatch, search_type):
     assert result["results"][1] == {"type": "paper", "id": "art_book"}
 
 
+async def test_search_cleans_work_version_urls_while_preserving_id(monkeypatch):
+    async def api_payload(path, *, params):
+        assert path == "/api/v1/search"
+        return {
+            "type_filter": "paper",
+            "total_results": 2,
+            "results": [
+                {
+                    "type": "paper",
+                    "id": "art_cfeee5fd5cdb434e8e68b6ff0abe8ed0",
+                    "artifact_id": "art_cfeee5fd5cdb434e8e68b6ff0abe8ed0",
+                    "presentation_artifact_id": "art_e08cb321a9324b005c52ace8a16f854a",
+                    "title": "FlashAttention-2",
+                    "url": "https://lacuna.tiptreesystems.com/work/flashattention-2/version/art_cfeee5fd5cdb434e8e68b6ff0abe8ed0",
+                },
+                {
+                    "type": "paper",
+                    "id": "art_clean",
+                    "artifact_id": "art_clean",
+                    "title": "FlashAttention-4",
+                    "url": "https://lacuna.tiptreesystems.com/work/flashattention-4",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.search_lacuna("FlashAttention", search_type="paper")
+    first, second = result["results"]
+    assert first["id"] == "art_cfeee5fd5cdb434e8e68b6ff0abe8ed0"
+    assert first["artifact_id"] == "art_cfeee5fd5cdb434e8e68b6ff0abe8ed0"
+    assert first["url"] == "https://lacuna.tiptreesystems.com/work/flashattention-2"
+    assert second["url"] == "https://lacuna.tiptreesystems.com/work/flashattention-4"
+
+
 async def test_exact_paper_content_with_versions(monkeypatch):
     async def api_payload(path, *, params):
         assert path == "/api/v1/context/paper/art_old"

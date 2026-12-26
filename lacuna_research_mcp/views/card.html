@@ -42,6 +42,8 @@
     font-weight: var(--font-weight-semibold, 600);
     overflow-wrap: anywhere;
   }
+  h1 a { text-decoration: none; }
+  h1 a:hover { text-decoration: underline; }
   /* An author's photo sits beside the name. */
   .head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 2px; }
   .headline { min-width: 0; flex: 1; }
@@ -70,6 +72,7 @@
       var(--color-border-tertiary, light-dark(rgba(31, 30, 29, 0.15), rgba(222, 220, 209, 0.15)));
     border-radius: var(--border-radius-md, 8px);
   }
+  figure img.clickable { cursor: pointer; }
   figcaption {
     margin-top: 4px;
     font-size: var(--font-text-xs-size, 12px);
@@ -217,15 +220,29 @@
   const lacunaUrl = (value) => urlOn(value, [LACUNA_ORIGIN]);
   const photoUrl = (value) => urlOn(value, [LACUNA_ORIGIN, MEDIA_ORIGIN]);
   const figureUrl = photoUrl;
+  const taggedCardUrl = (rawUrl) => {
+    const clean = lacunaUrl(rawUrl);
+    if (!clean) return null;
+    const u = new URL(clean);
+    if (!u.searchParams.has("utm_source")) {
+      u.searchParams.set("utm_source", "mcp_card");
+      u.searchParams.set("utm_medium", "mcp");
+    }
+    return u.href;
+  };
+  const openCardLink = (rawUrl) => {
+    const target = taggedCardUrl(rawUrl);
+    if (target) app.openLink({ url: target });
+  };
 
   // A link to a Lacuna page. The host opens it; the frame itself cannot navigate.
   const linkNode = (text, url) => {
     const link = document.createElement("a");
-    link.href = url;
+    link.href = taggedCardUrl(url) ?? url;
     link.textContent = text;
     link.onclick = (event) => {
       event.preventDefault();
-      app.openLink({ url });
+      openCardLink(url);
     };
     return link;
   };
@@ -451,6 +468,10 @@
       figure.caption_origin !== "extracted" && typeof figure.caption === "string" ? figure.caption : "";
     image.src = figureUrl(figure.url);
     image.alt = typeof figure.accessibility_alt === "string" ? figure.accessibility_alt : label;
+    if (card?.url) {
+      image.classList.add("clickable");
+      image.onclick = () => openCardLink(card.url);
+    }
     image.onerror = () => {
       node.remove();
       if (figures.includes(figure)) {
@@ -523,7 +544,7 @@
 
   const articleBlocks = (markdown) => (text(markdown) ? markdownBlocks(markdown) : []);
   // A card for one thing: its name, a line about it, and its long text.
-  const entity = (payload, byline, markdown, sections, expandLabel) => {
+  const entity = (payload, byline, markdown, sections, expandLabel, openLabel = "Open on Lacuna ↗") => {
     const blocks = articleBlocks(markdown);
     return {
       title: payload.title ?? payload.name,
@@ -534,8 +555,33 @@
       sections,
       shown: 3,
       expandLabel,
+      openLabel,
     };
   };
+  const paperOpenLabel = (payload, figCount) => {
+    const totalFigs = Math.max(Number(payload.figures_total) || 0, figCount);
+    const impls = payload.implementations && typeof payload.implementations === "object"
+      ? payload.implementations
+      : {};
+    let repoCount = Array.isArray(payload.resources) ? payload.resources.length : 0;
+    for (const bucket of ["official_code", "library_implementations", "community_implementations"]) {
+      if (Array.isArray(impls[bucket])) repoCount += impls[bucket].length;
+    }
+    const bmkCount = Array.isArray(payload.benchmarks) ? payload.benchmarks.length : 0;
+    const parts = [
+      totalFigs > 0 ? count(totalFigs, "figure", "figures") : "",
+      repoCount > 0 ? count(repoCount, "repo", "repos") : "",
+      bmkCount > 0 ? count(bmkCount, "benchmark", "benchmarks") : "",
+    ].filter(Boolean);
+    return parts.length ? `Explore ${parts.slice(0, 2).join(" & ")} on Lacuna ↗` : "Open paper on Lacuna ↗";
+  };
+  const cleanExcerpt = (raw) =>
+    plainText(
+      text(raw)
+        .replace(/\\(?:section|subsection|subsubsection)\*?\{([^}]*)\}/g, "$1: ")
+        .replace(/\\[a-zA-Z]+\*?(?:\[[^\]]*\])?/g, " ")
+        .replace(/[{}]/g, " "),
+    ).slice(0, 420);
   // The preview view names its one figure by `src` and `alt`.
   const previewFigure = (figure) =>
     figure && typeof figure === "object"
@@ -545,9 +591,24 @@
   const describe = (payload) => {
     const named = text(payload.title) || text(payload.name);
     if (payload.paper && typeof payload.paper === "object" && text(payload.paper.title)) {
-      // A full-text window names its paper under "paper".
+      // A full-text window names its paper under "paper". Upgrade to the full
+      // summary + figures card when the host allows serverTools.
       const total = count(payload.total_chars, "character", "characters");
-      return entity(payload.paper, ["Full text", total], "", [], "");
+      const paperId = text(payload.artifact_id) || text(payload.paper.id);
+      const base = entity(
+        payload.paper,
+        ["Full text", total],
+        "",
+        [],
+        "",
+        "Open paper, figures & code on Lacuna ↗",
+      );
+      if (!base.url && paperId.startsWith("art_")) base.url = `${LACUNA_ORIGIN}/paper/${paperId}`;
+      return {
+        ...base,
+        summary: cleanExcerpt(payload.text),
+        paper: paperId ? { artifact_id: paperId, id: paperId } : null,
+      };
     }
     if (payload.type === "author" && named) {
       const profile = payload.profile && typeof payload.profile === "object" ? payload.profile : {};
@@ -556,7 +617,7 @@
         ...entity(payload, [text(profile.affiliation), papers], payload.profile_markdown, [
           section("Recent papers", paperRows(payload.papers)),
           section("Research directions", directionRows(payload.impact_directions)),
-        ], "Read the profile"),
+        ], "Read the profile", "Explore author profile on Lacuna ↗"),
         photo: photoUrl(profile.photo_url),
       };
     }
@@ -565,43 +626,50 @@
         section("Representative papers", paperRows(payload.representative_papers)),
         section("Top directions", directionRows(payload.top_clusters, paperCount)),
         section("Top authors", authorRows(payload.top_authors, paperCount)),
-      ], "Show more");
+      ], "Show more", "Explore venue on Lacuna ↗");
     }
     if (payload.type === "direction" && named) {
-      return entity(payload, ["Research direction", paperCount(payload)], payload.summary_markdown, [
+      const dirPapers = paperCount(payload);
+      return entity(payload, ["Research direction", dirPapers], payload.summary_markdown, [
         // The people come first: the tool lists a direction's papers by title.
         section("Leading authors", authorRows(payload.authors ?? payload.top_author_profiles, (author) => text(author.affiliation))),
         section("Papers", paperRows(payload.papers)),
         section("Related directions", directionRows(payload.related_directions, paperCount)),
-      ], "Read the overview");
+      ], "Read the overview", dirPapers ? `Explore ${dirPapers} on Lacuna ↗` : "Explore direction map on Lacuna ↗");
     }
     if (payload.type === "hypothesis" && named) {
       return entity(payload, ["Hypothesis"], payload.summary_markdown, [
         section("Research directions", directionRows(payload.directions)),
-      ], "Read the hypothesis");
+      ], "Read the hypothesis", "Open hypothesis on Lacuna ↗");
     }
     if (payload.type === "institution" && named) {
       const size = [count(payload.n_authors, "author", "authors"), paperCount(payload)];
       return entity(payload, ["Institution", ...size], "", [
         section("Authors", authorRows(payload.authors, paperCount)),
-      ], "Show more");
+      ], "Show more", "Explore institution on Lacuna ↗");
     }
     if (payload.kind === "benchmark" && named) {
       const boards = Array.isArray(payload.leaderboards) ? payload.leaderboards : [];
       const task = text(payload.facets?.task).replace(/-/g, " ");
+      const scoreLabel = Number.isInteger(payload.metrics?.scores) && payload.metrics.scores > 0
+        ? `Compare ${count(payload.metrics.scores, "score", "scores")} on Lacuna ↗`
+        : "Compare leaderboard on Lacuna ↗";
       return {
         ...entity(payload, ["Benchmark", label(task), count(payload.metrics?.papers, "paper", "papers")], "", [
           ...boards.map((board) => section(boardTitle(board), scoreRows(board))),
           section("Introduced in", paperRows(payload.publications)),
-        ], "Show more"),
+        ], "Show more", scoreLabel),
         summary: boards.length ? "Scores as papers report them. Setups can differ between papers." : "",
       };
     }
     if (text(payload.provider) && text(payload.kind) && named) {
       const facets = payload.facets && typeof payload.facets === "object" ? payload.facets : {};
       const about = [label(payload.kind), label(payload.provider), text(facets.programming_language), text(facets.license)];
+      const resLabel = payload.kind === "codebase"
+        ? "Inspect indexed code on Lacuna ↗"
+        : `Inspect ${label(payload.kind).toLowerCase()} on Lacuna ↗`;
       return {
-        ...entity(payload, about, "", [section("Papers", paperRows(payload.publications))], "Show more"),
+        ...entity(payload, about, "", [section("Papers", paperRows(payload.publications))], "Show more", resLabel),
         summary: plainText(text(payload.summary)).slice(0, 600),
       };
     }
@@ -609,7 +677,7 @@
       // The figures view of a paper: figures and nothing else.
       return {
         title: "Paper figures", byline: "", summary: "", url: null, blocks: [], sections: [],
-        shown: 0, expandLabel: "", figures: usableFigures(payload.figures),
+        shown: 0, expandLabel: "", openLabel: "Open on Lacuna ↗", figures: usableFigures(payload.figures),
       };
     }
     if (!named) return null;
@@ -620,14 +688,16 @@
     if (!paper.url && id.startsWith("art_")) paper.url = `${LACUNA_ORIGIN}/paper/${id}`;
     const fallback = [payload.excerpt, payload.abstract].find((value) => text(value));
     const embedded = paper.blocks.filter((block) => block.kind === "img" && lacunaUrl(block.url));
+    const paperFigs = embedded.length
+      ? embedded.map(summaryFigure)
+      : usableFigures(payload.figures ?? (payload.figure ? [previewFigure(payload.figure)] : []));
     return {
       ...paper,
+      openLabel: paperOpenLabel(payload, paperFigs.length),
       summary: paper.summary || plainText(fallback ?? "").slice(0, 600),
       // The figures the summary chose come first; the figure list stands in
       // when it embeds none.
-      figures: embedded.length
-        ? embedded.map(summaryFigure)
-        : usableFigures(payload.figures ?? (payload.figure ? [previewFigure(payload.figure)] : [])),
+      figures: paperFigs,
       articleHasFigures: embedded.length > 0,
       paper: payload,
     };
@@ -754,7 +824,12 @@
     }
     figures = card.figures ?? [];
     articleHasFigures = card.articleHasFigures ?? false;
-    setText("title", card.title);
+    if (card.title && card.url) {
+      $("title").replaceChildren(linkNode(card.title, card.url));
+      $("title").hidden = false;
+    } else {
+      setText("title", card.title);
+    }
     setText("byline", card.byline);
     setText("summary", card.summary);
     $("photo").hidden = !card.photo;
@@ -763,6 +838,7 @@
       $("photo").alt = `Photo of ${card.title}`;
     }
     $("open").hidden = !card.url;
+    $("open").textContent = card.openLabel || "Open on Lacuna ↗";
     $("expand").textContent = card.expandLabel || "Show more";
     if (card.blocks.length > 1) renderArticle(card.blocks);
     layOut();
@@ -786,7 +862,7 @@
     applyHostContext(changed);
     layOut();
   };
-  $("open").onclick = () => card?.url && app.openLink({ url: card.url });
+  $("open").onclick = () => card?.url && openCardLink(card.url);
   $("photo").onerror = () => {
     $("photo").hidden = true;
   };
