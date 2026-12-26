@@ -226,8 +226,8 @@
     const u = new URL(clean);
     if (!u.searchParams.has("utm_source")) {
       u.searchParams.set("utm_source", "mcp_card");
-      u.searchParams.set("utm_medium", "mcp");
     }
+    u.searchParams.set("utm_medium", "mcp_card");
     return u.href;
   };
   const openCardLink = (rawUrl) => {

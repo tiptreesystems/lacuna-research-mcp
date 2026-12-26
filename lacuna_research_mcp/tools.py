@@ -1135,9 +1135,14 @@ async def get_paper(
     (blog/figures/concepts/neighbors) return isolated sub-resources:
 
     - "context" (default, recommended): agent-oriented summary with
-      summary_markdown, authors, and a small figure preview. Start here for almost
-      everything. Available versions are included when present; to read another
-      version, use its artifact ID from the returned version list.
+      summary_markdown, authors, a small figure preview (each with a per-figure
+      `lacuna_url` anchor like `#figure-1`), and an `on_lacuna` summary of
+      available figures, code implementations, and benchmarks with `#figures`,
+      `#code`, and `#benchmarks` deep links. Start here for almost everything;
+      when referencing a specific diagram, plot, table, codebase, or score, link
+      directly to that figure's `lacuna_url` or section URL on Lacuna. Available
+      versions are included when present; to read another version, use its
+      artifact ID from the returned version list.
     - "full": raw upstream paper record. Cheaper than context when you only
       need basic metadata.
     - "preview": compact card with unique fields `excerpt`, `excerpt_kind`,
