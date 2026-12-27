@@ -876,11 +876,30 @@ def _paper_not_indexed(identifier: str, arxiv_record: dict[str, Any]) -> dict[st
         "identifier": identifier,
         "message": (
             "Lacuna has not fully indexed this paper yet, so it has no Lacuna page, summary, "
-            "full text, benchmarks or linked resources for it. arxiv_record holds the title, "
-            "authors, year, abstract and arXiv link."
+            "benchmarks or linked resources for it. arxiv_record holds the title, authors, year, "
+            'abstract and arXiv link. Try view="fulltext" for text or excerpts when available. '
+            "Add a query to target a passage."
         ),
         "arxiv_record": arxiv_record,
     }
+
+
+async def _unindexed_paper_text(answer: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    """The text of a paper Lacuna has not indexed, or ``answer``, its arXiv record, without it."""
+    try:
+        payload = await api_payload(
+            "/api/v1/arxiv/fulltext",
+            params={"arxiv_id": answer["arxiv_record"]["arxiv_url"], **params},
+        )
+    except LacunaMCPError:
+        return {
+            **answer,
+            "message": (
+                "Lacuna has not fully indexed this paper yet and could not read its text. "
+                "arxiv_record holds the title, authors, year, abstract and arXiv link."
+            ),
+        }
+    return {"identifier": answer["identifier"], **payload}
 
 
 def _paper_url_not_recognized(url: str) -> dict[str, Any]:
@@ -1167,8 +1186,10 @@ async def get_paper(
     or after a search. For an outside identifier that is not in Lacuna's ML/AI
     corpus, the result is `found: false` with a note saying so; a paper Lacuna
     has not fully indexed yet also returns its title, authors and abstract in
-    `arxiv_record`. Start with the default `context` view (summary, metadata,
-    linked directions, resources, and benchmarks) before requesting `fulltext`. When a result includes linked
+    `arxiv_record`. For that record, `fulltext` tries to read the arXiv copy and
+    falls back to the abstract if unavailable. Start with the
+    default `context` view (summary, metadata, linked directions, resources, and
+    benchmarks) before requesting `fulltext`. When a result includes linked
     directions, resources, or benchmarks, follow up with get_direction or
     get_resource instead of re-searching.
 
@@ -1216,9 +1237,9 @@ async def get_paper(
       and capped at 25% of the paper, non-paginatable) plus canonical links to
       arXiv, OpenReview, or DOI. Pass `query` (for example `"sliding window
       attention"` or `"GRPO loss equation"`) to target specific sections,
-      equations, or tables. When citing the paper to the user, link `paper.url`
-      (the Lacuna work page with interactive figures, summary, benchmarks, and
-      code) rather than only `canonical_source_url`.
+      equations, or tables. Cite `paper.url` for indexed papers. For a paper
+      with only an arXiv record, cite `arxiv_record.arxiv_url` and skip the
+      visual card because there is no Lacuna page.
     - "benchmarks": every benchmark score the paper reports, split into its own
       results (`proposed`) and the ones it compares against (`comparators`),
       each with a verbatim source quote, plus training and evaluation compute
@@ -1254,6 +1275,8 @@ async def get_paper(
     if identifier is not None:
         resolved = await _resolve_external_paper(identifier)
         if isinstance(resolved, dict):
+            if normalized_view == "fulltext" and "arxiv_record" in resolved:
+                return await _unindexed_paper_text(resolved, params or {})
             return resolved
         artifact_id_or_url = resolved
     work_id = extract_work_page_id(artifact_id_or_url)
