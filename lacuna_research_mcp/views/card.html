@@ -229,6 +229,7 @@
   /* LACUNA_CARD_CONFIG */
   const CARD_CONFIG = globalThis.__LACUNA_CARD_CONFIG ?? null;
   const CTA_ARM = CARD_CONFIG?.cb === "b" ? "b" : "a";
+  const QUESTION_ARM = CARD_CONFIG?.cq === "b" ? "b" : "a";
 
   const $ = (id) => document.getElementById(id);
   const LACUNA_ORIGIN = "https://lacuna.tiptreesystems.com";
@@ -258,6 +259,15 @@
     if (!clean) return null;
     const u = new URL(clean);
     u.searchParams.set("ask", "1");
+    return u.href;
+  };
+  const withAskQuestion = (rawUrl, starter, question) => {
+    const clean = lacunaUrl(rawUrl);
+    if (!clean) return null;
+    const u = new URL(clean);
+    u.searchParams.set("ask", "1");
+    if (starter) u.searchParams.set("starter", starter);
+    if (question) u.searchParams.set("ask_q", question);
     return u.href;
   };
   const inheritUtmParams = (targetUrl, sampleUrl, defaultTool = "") => {
@@ -635,8 +645,7 @@
       openLabel,
     };
   };
-  const paperOpenLabel = (payload, figCount) => {
-    const totalFigs = Math.max(Number(payload.figures_total) || 0, figCount);
+  const paperResourceCounts = (payload) => {
     const impls = payload.implementations && typeof payload.implementations === "object"
       ? payload.implementations
       : {};
@@ -645,6 +654,11 @@
       if (Array.isArray(impls[bucket])) repoCount += impls[bucket].length;
     }
     const bmkCount = Array.isArray(payload.benchmarks) ? payload.benchmarks.length : 0;
+    return { repoCount, bmkCount };
+  };
+  const paperOpenLabel = (payload, figCount) => {
+    const totalFigs = Math.max(Number(payload.figures_total) || 0, figCount);
+    const { repoCount, bmkCount } = paperResourceCounts(payload);
     const parts = [
       totalFigs > 0 ? count(totalFigs, "figure", "figures") : "",
       repoCount > 0 ? count(repoCount, "repo", "repos") : "",
@@ -670,8 +684,157 @@
     resource: "artifacts", artifact: "artifacts", venue: "venues",
     institution: "institutions", hypothesis: "hypotheses",
   };
-  const applyCtaArm = (desc, askNoun) => {
-    if (CTA_ARM !== "b" || !desc?.url || !askNoun) return desc;
+  const questionPairForEntity = (kind, meta = {}) => {
+    const repoCount = Number(meta.repoCount) || 0;
+    const bmkCount = Number(meta.bmkCount) || 0;
+    if (kind === "paper") {
+      const q1 = bmkCount > 0
+        ? {
+            label: "Compare benchmark results ↗",
+            starter: "results",
+            question: "How do the reported benchmark results compare against the main baselines?",
+          }
+        : {
+            label: "Walk through the method ↗",
+            starter: "method",
+            question: "Explain the method of this paper step by step.",
+          };
+      const q2 = repoCount > 0
+        ? {
+            label: "Check the code implementation ↗",
+            starter: "code",
+            question: "How does the linked code implement the method, and what training setup does it use?",
+          }
+        : {
+            label: "Check the ablations ↗",
+            starter: "ablations",
+            question: "What do the ablations show, and what are the main limitations of this paper?",
+          };
+      return [q1, q2];
+    }
+    if (["codebase", "model", "dataset", "resource"].includes(kind)) {
+      return [
+        {
+          label: `How to use this ${kind} ↗`,
+          starter: "usage",
+          question: `How is this ${kind} structured and used in practice?`,
+        },
+        {
+          label: "Check linked papers ↗",
+          starter: "papers",
+          question: `Which papers introduce or benchmark this ${kind}, and what do they find?`,
+        },
+      ];
+    }
+    if (kind === "benchmark") {
+      return [
+        {
+          label: "Compare top open models ↗",
+          starter: "open_weights",
+          question: "Which open-weight or reproducible models score highest on this benchmark?",
+        },
+        {
+          label: "Check evaluation caveats ↗",
+          starter: "protocol",
+          question: "What is the evaluation protocol for this benchmark, and what caveats affect comparisons?",
+        },
+      ];
+    }
+    if (kind === "topic") {
+      return [
+        {
+          label: "Which papers to read first ↗",
+          starter: "first_papers",
+          question: "Which papers should I read first in this direction?",
+        },
+        {
+          label: "Check open problems ↗",
+          starter: "open",
+          question: "What are the open problems in this direction?",
+        },
+      ];
+    }
+    if (kind === "author") {
+      return [
+        {
+          label: "Which papers matter most ↗",
+          starter: "key_papers",
+          question: "Which of this author’s papers matter most, and why?",
+        },
+        {
+          label: "How their focus shifted ↗",
+          starter: "change",
+          question: "How has this author’s research changed over time?",
+        },
+      ];
+    }
+    if (kind === "venue") {
+      return [
+        {
+          label: "Most cited papers here ↗",
+          starter: "cited",
+          question: "Which papers from this venue are cited most?",
+        },
+        {
+          label: "How topics changed by year ↗",
+          starter: "change",
+          question: "How have this venue’s topics changed from year to year?",
+        },
+      ];
+    }
+    if (kind === "institution") {
+      return [
+        {
+          label: "Main research areas here ↗",
+          starter: "areas",
+          question: "What does this institution work on?",
+        },
+        {
+          label: "Recent papers from this lab ↗",
+          starter: "recent",
+          question: "What has this institution published recently?",
+        },
+      ];
+    }
+    if (kind === "hypothesis") {
+      return [
+        {
+          label: "Check closest prior work ↗",
+          starter: "prior",
+          question: "Has the idea in this proposal been tried before?",
+        },
+        {
+          label: "Ways to test this proposal ↗",
+          starter: "test",
+          question: "How could this proposal be tested?",
+        },
+      ];
+    }
+    return null;
+  };
+  const applyCtaArm = (desc, askNoun, meta = {}) => {
+    if (!desc?.url || !askNoun) return desc;
+    if (QUESTION_ARM === "b") {
+      const pair = questionPairForEntity(askNoun, meta);
+      if (pair) {
+        const [q1, q2] = pair;
+        const primaryUrl = withAskQuestion(desc.url, q1.starter, q1.question);
+        const secondaryUrl = withAskQuestion(desc.url, q2.starter, q2.question);
+        if (primaryUrl && secondaryUrl) {
+          return {
+            ...desc,
+            titleUrl: desc.titleUrl ?? desc.url,
+            url: primaryUrl,
+            openLabel: q1.label,
+            primarySlot: `q1_${q1.starter}`,
+            secondaryUrl,
+            secondaryLabel: q2.label,
+            secondarySlot: `q2_${q2.starter}`,
+          };
+        }
+      }
+    }
+    if (CTA_ARM !== "b") return desc;
     const askUrl = withAskParam(desc.url);
     if (!askUrl) return desc;
     return {
@@ -922,7 +1085,7 @@
       figures: paperFigs,
       articleHasFigures: embedded.length > 0,
       paper: payload,
-    }, "paper");
+    }, "paper", paperResourceCounts(payload));
   };
 
   // One titled list. Each row links to its page on Lacuna.
@@ -1139,8 +1302,9 @@
     applyHostContext(changed);
     layOut();
   };
-  $("open").onclick = () => card?.url && openCardLink(card.url, "primary");
-  $("open-secondary").onclick = () => card?.secondaryUrl && openCardLink(card.secondaryUrl, "secondary");
+  $("open").onclick = () => card?.url && openCardLink(card.url, card?.primarySlot || "primary");
+  $("open-secondary").onclick = () =>
+    card?.secondaryUrl && openCardLink(card.secondaryUrl, card?.secondarySlot || "secondary");
   $("photo").onerror = () => {
     $("photo").hidden = true;
   };

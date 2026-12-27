@@ -593,3 +593,111 @@ async def test_show_lacuna_card_resolves_dedupes_and_preloads_figures(
         "[Dao-AILab/flash-attention](https://lacuna.tiptreesystems.com/resource/flash-attention/art_repo1)"
         in text
     )
+
+
+def test_card_question_chips_arm_b_uses_ampersand_free_empirical_questions():
+    """cq=b renders 2 ampersand-free entity question buttons with ?ask=1&starter=&ask_q= links."""
+    html = card_html().replace(
+        "/* LACUNA_CARD_CONFIG */",
+        'globalThis.__LACUNA_CARD_CONFIG={"source":"claude","cb":"b","cq":"b","campaign":"si1_a","term":"cb1_b_cq1_b"};',
+        1,
+    )
+    assert "const QUESTION_ARM" in html
+    assert "withAskQuestion" in html
+    script = html.rsplit('<script type="module">', 1)[1].rsplit("</script>", 1)[0]
+
+    harness = f"""
+const byId = new Map();
+const makeEl = (tag, id = null) => ({{
+  tag, id, hidden: false, textContent: "", href: "", src: "", alt: "",
+  children: [], style: {{ setProperty() {{}} }},
+  classList: {{ set: new Set(), add(c) {{ this.set.add(c); }}, toggle(c, v) {{ v ? this.set.add(c) : this.set.delete(c); }}, has(c) {{ return this.set.has(c); }} }},
+  replaceChildren(...nodes) {{ this.children = nodes; }},
+  append(...nodes) {{ this.children.push(...nodes); }},
+  remove() {{}},
+}});
+for (const id of [
+  "loading", "deck-tabs", "entity", "photo", "title", "byline", "summary",
+  "figures", "short-list", "actions", "open", "open-secondary", "expand",
+  "article", "more-figures", "full-list",
+]) byId.set(id, makeEl("div", id));
+globalThis.document = {{
+  body: makeEl("body"),
+  documentElement: makeEl("html"),
+  getElementById: (id) => byId.get(id) ?? null,
+  createElement: (tag) => makeEl(tag),
+  createTextNode: (t) => ({{ text: t }}),
+}};
+const opened = [];
+let appInstance = null;
+globalThis.LacunaCardClient = {{
+  applyDocumentTheme() {{}},
+  applyHostFonts() {{}},
+  applyHostStyleVariables() {{}},
+  App: class {{
+    constructor() {{ appInstance = this; }}
+    async connect() {{}}
+    getHostContext() {{ return {{ displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] }}; }}
+    getHostCapabilities() {{ return {{ serverTools: false }}; }}
+    openLink(arg) {{ opened.push(arg.url); }}
+  }},
+}};
+const run = async () => {{
+{script}
+  // 1. Paper with benchmarks + repos
+  appInstance.ontoolresult({{
+    structuredContent: {{
+      id: "art_fa",
+      title: "FlashAttention",
+      url: "https://lacuna.tiptreesystems.com/work/flashattention?ref=c.card.si1_a.cb1_b_cq1_b",
+      summary_markdown: "IO-aware exact attention.",
+      benchmarks: [{{ name: "LRA" }}],
+      resources: [{{ id: "art_r1" }}],
+    }},
+  }});
+  const p1 = byId.get("open").textContent;
+  const p2 = byId.get("open-secondary").textContent;
+  const pExpandHidden = byId.get("expand").hidden;
+  byId.get("open").onclick();
+  byId.get("open-secondary").onclick();
+
+  // 2. Codebase resource
+  appInstance.ontoolresult({{
+    structuredContent: {{
+      id: "art_repo",
+      provider: "github",
+      kind: "codebase",
+      name: "Dao-AILab/flash-attention",
+      url: "https://lacuna.tiptreesystems.com/resource/flash-attention/art_repo",
+      summary: "Official CUDA repo.",
+    }},
+  }});
+  const r1 = byId.get("open").textContent;
+  const r2 = byId.get("open-secondary").textContent;
+  byId.get("open").onclick();
+
+  console.log(JSON.stringify({{ p1, p2, pExpandHidden, r1, r2, opened }}));
+}};
+run().catch((err) => {{ console.error(err); process.exit(1); }});
+"""
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    proc = subprocess.run(  # noqa: S603
+        [node_bin, "--input-type=module", "-e", harness],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    data = json.loads(proc.stdout)
+    assert data["p1"] == "Compare benchmark results ↗"
+    assert data["p2"] == "Check the code implementation ↗"
+    assert data["pExpandHidden"] is True
+    assert data["r1"] == "How to use this codebase ↗"
+    assert data["r2"] == "Check linked papers ↗"
+    for label in (data["p1"], data["p2"], data["r1"], data["r2"]):
+        assert "&" not in label
+    assert "ask=1" in data["opened"][0] and "starter=results" in data["opened"][0]
+    assert "ask_q=" in data["opened"][0] and "q1_results" in data["opened"][0]
+    assert "ask=1" in data["opened"][1] and "starter=code" in data["opened"][1]
+    assert "q2_code" in data["opened"][1]
+    assert "ask=1" in data["opened"][2] and "starter=usage" in data["opened"][2]
