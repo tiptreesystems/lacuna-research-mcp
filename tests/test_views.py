@@ -19,7 +19,7 @@ def _extract_card_module_script() -> str:
 
 def test_card_html_wires_clickable_title_figures_utm_and_fulltext_upgrade() -> None:
     html = card_html()
-    assert '/* LACUNA_CARD_CONFIG */' in html
+    assert "/* LACUNA_CARD_CONFIG */" in html
     assert 'u.searchParams.set("utm_source", CARD_CONFIG?.source || "mcp_card")' in html
     assert 'u.searchParams.set("utm_medium", "mcp_card")' in html
     assert "utm_campaign=" not in html
