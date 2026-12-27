@@ -147,6 +147,33 @@
     border-radius: var(--border-radius-md, 8px);
   }
 
+  .deck-tabs {
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+    margin: 0 0 12px; overflow-x: auto; scrollbar-width: none;
+  }
+  .deck-tabs::-webkit-scrollbar { display: none; }
+  .deck-tab {
+    flex: 0 0 auto; max-width: 220px; min-height: 28px; padding: 4px 10px;
+    border-radius: 999px;
+    border: var(--border-width-regular, 0.5px) solid
+      var(--color-border-tertiary, light-dark(rgba(31, 30, 29, 0.18), rgba(222, 220, 209, 0.18)));
+    background: transparent;
+    color: var(--color-text-secondary, light-dark(#3d3d3a, #c2c0b6));
+    font-size: var(--font-text-xs-size, 12px);
+    font-weight: var(--font-weight-medium, 500);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .deck-tab:hover {
+    border-color: var(--color-border-secondary, light-dark(rgba(31, 30, 29, 0.35), rgba(222, 220, 209, 0.35)));
+    color: var(--color-text-primary, light-dark(#141413, #faf9f5));
+  }
+  .deck-tab.active {
+    background: var(--color-background-secondary, light-dark(#f0efe8, #3d3d3a));
+    color: var(--color-text-primary, light-dark(#141413, #faf9f5));
+    border-color: var(--color-border-secondary, light-dark(rgba(31, 30, 29, 0.35), rgba(222, 220, 209, 0.35)));
+    font-weight: var(--font-weight-semibold, 600);
+  }
+  @media (min-width: 480px) { .deck-tab { min-height: 28px; } }
   .skeleton span {
     display: block; height: 12px; margin: 8px 0; border-radius: 4px;
     background: var(--color-background-secondary, light-dark(#f5f4ed, #262624));
@@ -171,6 +198,7 @@
   <div id="loading" class="skeleton" aria-label="Loading">
     <span></span><span></span><span></span><span></span>
   </div>
+  <div id="deck-tabs" class="deck-tabs" role="tablist" hidden></div>
   <div id="entity" hidden>
     <div class="head">
       <img id="photo" class="photo" alt="" hidden>
@@ -533,6 +561,18 @@
   let card = null;
   let figures = [];
   let articleHasFigures = false;
+  let deckItems = [];
+  let deckIndex = 0;
+
+  const shortTabTitle = (rawTitle) => {
+    const clean = text(rawTitle).replace(/\s+/g, " ").trim();
+    if (!clean) return "Item";
+    const colonIdx = clean.indexOf(":");
+    if (colonIdx >= 6 && colonIdx <= 34) {
+      return clean.slice(0, colonIdx).trim();
+    }
+    return clean.length > 32 ? `${clean.slice(0, 31).trimEnd()}…` : clean;
+  };
 
   const setText = (id, text) => {
     $(id).textContent = text;
@@ -806,10 +846,54 @@
         ? "Inspect indexed code on Lacuna ↗"
         : `Inspect ${kindLower} on Lacuna ↗`;
       const askNoun = ["codebase", "dataset", "model"].includes(kindLower) ? kindLower : "resource";
+      const resId = text(payload.resource_id) || text(payload.artifact_id) || text(payload.id);
+      const resPayload = {
+        ...payload,
+        url: lacunaUrl(payload.url) ?? lacunaUrl(payload.lacuna_url) ?? (resId ? `${LACUNA_ORIGIN}/resource/${resId}` : null),
+      };
       return applyCtaArm({
-        ...entity(payload, about, "", [section("Papers", paperRows(payload.publications))], "Show more", resLabel),
+        ...entity(resPayload, about, "", [section("Papers", paperRows(payload.publications))], "Show more", resLabel),
         summary: plainText(text(payload.summary)).slice(0, 600),
       }, askNoun);
+    }
+    if (Array.isArray(payload.proposed) && text(payload.artifact_id)) {
+      const nScores = Number.isInteger(payload.total) ? payload.total : payload.proposed.length;
+      const bmkUrl = `${LACUNA_ORIGIN}/paper/${payload.artifact_id}#benchmarks`;
+      return applyCtaArm({
+        title: "Paper benchmark scores",
+        byline: count(nScores, "reported score", "reported scores") || "Benchmarks",
+        summary: "",
+        url: bmkUrl,
+        blocks: [],
+        sections: [],
+        shown: 0,
+        expandLabel: "",
+        openLabel: "Inspect benchmark scores on Lacuna ↗",
+      }, "paper");
+    }
+    if (
+      named &&
+      !text(payload.provider) &&
+      (Array.isArray(payload.directories) || Array.isArray(payload.matches) || typeof payload.content === "string")
+    ) {
+      const resId = text(payload.resource_id) || text(payload.id);
+      const resUrl = lacunaUrl(payload.url) || (resId ? `${LACUNA_ORIGIN}/resource/${resId}` : null);
+      const kindNote = Array.isArray(payload.directories)
+        ? "Repository tree"
+        : Array.isArray(payload.matches)
+          ? `Code search · ${count(payload.total_matches ?? payload.matches.length, "match", "matches")}`
+          : text(payload.path) || "Source file";
+      return applyCtaArm({
+        title: named,
+        byline: kindNote,
+        summary: "",
+        url: resUrl,
+        blocks: [],
+        sections: [],
+        shown: 0,
+        expandLabel: "",
+        openLabel: "Inspect indexed code on Lacuna ↗",
+      }, "codebase");
     }
     if (Array.isArray(payload.figures) && !named) {
       // The figures view of a paper: figures and nothing else.
@@ -900,7 +984,8 @@
     $("summary").hidden = !$("summary").textContent || (expanded && hasArticle);
     const hasMore =
       hasArticle || sections.length > 1 || (sections[0]?.rows.length ?? 0) > card.shown;
-    $("expand").hidden = expanded || !canExpand || !hasMore || !card.expandLabel;
+    const hasTwoLinks = !$("open").hidden && !$("open-secondary").hidden;
+    $("expand").hidden = hasTwoLinks || expanded || !canExpand || !hasMore || !card.expandLabel;
     $("actions").hidden = $("open").hidden && $("open-secondary").hidden && $("expand").hidden;
   };
 
@@ -946,13 +1031,38 @@
     }
   };
 
-  const show = (result) => {
-    const payload = result?.structuredContent;
-    card = payload && typeof payload === "object" ? describe(payload) : null;
+  const renderDeckTabs = () => {
+    const tabsEl = $("deck-tabs");
+    if (!tabsEl) return;
+    if (deckItems.length < 2) {
+      tabsEl.replaceChildren();
+      tabsEl.hidden = true;
+      return;
+    }
+    const buttons = deckItems.map((entry, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = idx === deckIndex ? "deck-tab active" : "deck-tab";
+      btn.textContent = shortTabTitle(entry.described.title);
+      btn.onclick = () => {
+        if (idx === deckIndex) return;
+        deckIndex = idx;
+        renderDeckTabs();
+        renderCard(deckItems[deckIndex].described);
+      };
+      return btn;
+    });
+    tabsEl.replaceChildren(...buttons);
+    tabsEl.hidden = false;
+  };
+
+  const renderCard = (described, result = null) => {
+    card = described;
     $("loading").hidden = true;
     $("entity").hidden = false;
     if (!card) {
       // A miss or an error: say so in one line, with the tool's own message.
+      const payload = result?.structuredContent;
       const said = (Array.isArray(result?.content) ? result.content : []).find((part) => text(part?.text));
       card = {
         title: "Nothing to show",
@@ -981,7 +1091,11 @@
     $("open-secondary").hidden = !(card.secondaryUrl && card.secondaryLabel);
     $("open-secondary").textContent = card.secondaryLabel || "";
     $("expand").textContent = card.expandLabel || "Show more";
-    if (card.blocks.length > 1) renderArticle(card.blocks);
+    if (card.blocks.length > 1) {
+      renderArticle(card.blocks);
+    } else {
+      $("article").replaceChildren();
+    }
     layOut();
     if (card.paper) {
       const paper = card.paper;
@@ -989,6 +1103,28 @@
         if (!done && !articleHasFigures) loadMoreFigures(paper);
       });
     }
+  };
+
+  const show = (result) => {
+    const payload = result?.structuredContent;
+    if (payload && typeof payload === "object" && payload.type === "card_deck" && Array.isArray(payload.items)) {
+      deckItems = payload.items
+        .filter((item) => item && typeof item === "object")
+        .map((item) => ({ payload: item, described: describe(item) }))
+        .filter((entry) => entry.described !== null);
+      deckIndex = 0;
+      renderDeckTabs();
+      if (deckItems.length > 0) {
+        renderCard(deckItems[0].described, result);
+        return;
+      }
+    } else {
+      deckItems = [];
+      deckIndex = 0;
+      renderDeckTabs();
+    }
+    const described = payload && typeof payload === "object" ? describe(payload) : null;
+    renderCard(described, result);
   };
 
   const applyHostContext = (context) => {

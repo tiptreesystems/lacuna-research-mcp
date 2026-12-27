@@ -381,7 +381,11 @@ async def test_mcp_resource_search_over_http(monkeypatch):
     assert item["context_url"] == (
         f"{config.DEFAULT_SITE_URL}/resource/penfever-janus-dataset/art_072e"
     )
-    assert item["url"] == "https://huggingface.co/datasets/penfever/JANuS_dataset"
+    assert item["url"] == (f"{config.DEFAULT_SITE_URL}/resource/penfever-janus-dataset/art_072e")
+    assert item["external_url"] == "https://huggingface.co/datasets/penfever/JANuS_dataset"
+    assert item["on_lacuna"]["ask_url"] == (
+        f"{config.DEFAULT_SITE_URL}/resource/penfever-janus-dataset/art_072e?ask=1"
+    )
     assert f"{config.DEFAULT_SITE_URL}/paper/robust/art_9c0c" in item["description"]
 
 

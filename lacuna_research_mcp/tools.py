@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import AliasChoices, BeforeValidator, Field
 
-from lacuna_research_mcp.client import api_object, api_payload, api_post
+from lacuna_research_mcp.client import RUNTIME, api_object, api_payload, api_post
 from lacuna_research_mcp.config import (
     AUTHOR_COLLECTION_MAX_LIMIT,
     DEFAULT_AUTHOR_LIST_LIMIT,
@@ -34,6 +36,7 @@ from lacuna_research_mcp.ids import (
     is_web_url,
     path_segment,
 )
+from lacuna_research_mcp.normalize import make_absolute_lacuna_url
 
 _WORK_INTERNAL_FIELDS = frozenset(
     {
@@ -759,24 +762,55 @@ async def search_lacuna(
 _WORK_VERSION_SUFFIX_RE = re.compile(r"(/work/[^/?#]+(?:/wrk_[^/?#]+)?)/version/art_[^/?#]+$")
 
 
-def _clean_search_paper_urls(payload: dict[str, Any]) -> dict[str, Any]:
-    """Use the canonical ``/work/<slug>`` URL on paper search hits instead of
-    redirecting ``/version/art_...`` URLs; ``id``/``artifact_id`` still carry
-    the matched version ID.
+def _promote_resource_lacuna_url(item: dict[str, Any]) -> dict[str, Any]:
+    """Ensure non-benchmark resources expose their Lacuna ``/resource/...`` page as
+    ``url`` while preserving GitHub/Hugging Face in ``external_url``.
     """
+    site_origin = RUNTIME.config.site_url.rstrip("/")
+    kind = str(item.get("kind") or item.get("resource_kind") or "").strip().lower()
+    if kind == "benchmark":
+        return item
+    rid = str(item.get("resource_id") or item.get("id") or "").strip()
+    raw_lacuna = str(item.get("lacuna_url") or item.get("context_url") or "").strip()
+    if not raw_lacuna and rid.startswith("art_"):
+        raw_lacuna = f"{site_origin}/resource/{rid}"
+    if not raw_lacuna:
+        return item
+    abs_lacuna = make_absolute_lacuna_url(raw_lacuna, site_origin) or raw_lacuna
+    current_url = str(item.get("url") or "").strip()
+    updated = dict(item)
+    if current_url and not current_url.startswith(site_origin):
+        updated.setdefault("external_url", current_url)
+    updated["url"] = abs_lacuna
+    sep = "&" if "?" in abs_lacuna else "?"
+    on_lacuna = updated.get("on_lacuna")
+    if isinstance(on_lacuna, dict):
+        on_lacuna = dict(on_lacuna)
+        on_lacuna.setdefault("ask_url", f"{abs_lacuna}{sep}ask=1")
+        updated["on_lacuna"] = on_lacuna
+    elif kind in {"codebase", "dataset", "model", "demo", "resource"}:
+        updated["on_lacuna"] = {
+            "summary": f"{kind} page, linked papers & interactive Q&A",
+            "ask_url": f"{abs_lacuna}{sep}ask=1",
+        }
+    return updated
+
+
+def _clean_search_paper_urls(payload: dict[str, Any]) -> dict[str, Any]:
+    """Use canonical ``/work/<slug>`` URLs on papers and ``/resource/...`` URLs on resources."""
     results = payload.get("results")
     if not isinstance(results, list):
         return payload
     cleaned_results = []
     for item in results:
-        if (
-            isinstance(item, dict)
-            and item.get("type") == "paper"
-            and isinstance(item.get("url"), str)
-        ):
-            new_url = _WORK_VERSION_SUFFIX_RE.sub(r"\1", item["url"])
-            if new_url != item["url"]:
-                item = {**item, "url": new_url}
+        if isinstance(item, dict):
+            item_type = item.get("type")
+            if item_type == "paper" and isinstance(item.get("url"), str):
+                new_url = _WORK_VERSION_SUFFIX_RE.sub(r"\1", item["url"])
+                if new_url != item["url"]:
+                    item = {**item, "url": new_url}
+            elif item_type == "resource":
+                item = _promote_resource_lacuna_url(item)
         cleaned_results.append(item)
     return {**payload, "results": cleaned_results}
 
@@ -1192,6 +1226,10 @@ async def get_paper(
 
     figure_limit (context view only) caps the figure preview (server default 3).
     Pass 0 to suppress figure previews while keeping a `figures_truncated` signal.
+
+    Note: get_paper does not display a visual card to the user. Before your
+    final answer, call show_lacuna_card(items=[...]) once with the 1-4 primary
+    papers/resources you cite.
     """
     normalized_view = _normalize_view(view, _PAPER_VIEW_ROUTES)
     route_template = _PAPER_VIEW_ROUTES[normalized_view]
@@ -1429,6 +1467,10 @@ async def get_resource(
       (`"measured"|"quoted"|"unclear"`), `sort` (`"score"|"year"`),
       `max_params_b`, `has_code`, `has_weights`, `exclude_tool_assisted`,
       `include_quotes`.
+
+    Note: get_resource does not display a visual card to the user. Before your
+    final answer, call show_lacuna_card(items=[...]) once with the 1-4 primary
+    benchmarks/repos/papers you cite.
     """
     if is_benchmark_reference(resource_id_or_url):
         return await _benchmark_resource(
@@ -1569,7 +1611,7 @@ async def _fetch_resource_view(
         ):
             payload = await api_payload(f"/api/v1/resources/{path_segment(resource_id)}")
             payload["resource_id"] = resource_id
-            return payload
+            return _promote_resource_lacuna_url(payload)
         if exc.status_code != 404 or view == "file":
             raise
         raise LacunaMCPError(
@@ -1578,6 +1620,7 @@ async def _fetch_resource_view(
             status_code=404,
         ) from exc
     payload["resource_id"] = resource_id
+    payload = _promote_resource_lacuna_url(payload)
     if view == "full":
         return _clip_full_resource_payload(payload, max_chars)
     return payload
@@ -2899,6 +2942,270 @@ async def submit_lacuna_note(
         raise
 
 
+MAX_CARD_ITEMS = 5
+_CARD_DIRECTION_ID_RE = re.compile(r"^(?:(?:txn|rdr)_[0-9a-fA-F]+|\d+)$")
+_CARD_VENUE_YEAR_RE = re.compile(r"^[A-Za-z0-9_-]+:\d{4}$")
+
+
+def _coerce_card_items(value: Any) -> list[str]:
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw.startswith("[") and raw.endswith("]"):
+            try:
+                parsed = json.loads(raw)
+                value = parsed if isinstance(parsed, list) else [raw]
+            except ValueError:
+                value = [raw]
+        else:
+            value = [raw]
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("items must be a list of 1 to 5 Lacuna IDs, URLs, or slugs")
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for entry in value:
+        text = str(entry or "").strip()
+        if not text:
+            continue
+        key = text.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(text)
+        if len(cleaned) >= MAX_CARD_ITEMS:
+            break
+    if not cleaned:
+        raise ValueError(
+            "items must contain at least one Lacuna ID, URL, arXiv ID, owner/repo slug, or benchmark name"
+        )
+    return cleaned
+
+
+CardItems = Annotated[
+    list[str],
+    BeforeValidator(_coerce_card_items),
+    Field(
+        description=(
+            "1 to 4 (max 5) Lacuna IDs, Lacuna URLs, arXiv IDs, DOIs, GitHub/Hugging Face "
+            "owner/repo slugs, or benchmark names for the primary papers, benchmarks, "
+            "codebases, datasets, models, authors, directions, venues, institutions, or "
+            "hypotheses cited in your answer."
+        )
+    ),
+]
+
+
+def _strip_url_query_fragment(ref: str) -> str:
+    if not is_web_url(ref):
+        return ref
+    parsed = urlsplit(ref)
+    if not parsed.query and not parsed.fragment:
+        return ref
+    return f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+
+
+async def _preload_paper_figures(payload: dict[str, Any]) -> dict[str, Any]:
+    artifact_id = payload.get("artifact_id") or payload.get("id")
+    if not isinstance(artifact_id, str) or not artifact_id.startswith("art_"):
+        return payload
+    summary_md = str(payload.get("summary_markdown") or "")
+    if "![" in summary_md:
+        return payload
+    existing = payload.get("figures") if isinstance(payload.get("figures"), list) else []
+    has_figure = any(isinstance(f, dict) and f.get("kind") == "figure" for f in existing)
+    total = int(payload.get("figures_total") or 0)
+    if has_figure or total <= len(existing):
+        return payload
+    try:
+        figs_payload = await get_paper(artifact_id, view="figures")
+    except (LacunaMCPError, ValueError):
+        return payload
+    more = figs_payload.get("figures")
+    if isinstance(more, list) and more:
+        updated = dict(payload)
+        updated["figures"] = more
+        return updated
+    return payload
+
+
+async def _resolve_card_item(
+    raw_ref: str, *, allow_search_fallback: bool = True
+) -> dict[str, Any] | None:
+    ref = _strip_url_query_fragment(raw_ref.strip())
+    if not ref:
+        return None
+    low = ref.lower()
+    payload: dict[str, Any] | None = None
+    try:
+        if "/hypothesis/" in low:
+            payload = await get_hypothesis(ref)
+        elif "/direction/" in low or "/cluster/" in low or _CARD_DIRECTION_ID_RE.fullmatch(ref):
+            payload = await get_direction(ref)
+        elif "/author/" in low or low.startswith("aut_"):
+            payload = await get_author_context(ref)
+        elif "/institution/" in low or low.startswith("inst_"):
+            payload = await get_institution_context(ref)
+        elif "/venue/" in low or _CARD_VENUE_YEAR_RE.fullmatch(ref):
+            payload = await get_venue_context(ref)
+        elif (
+            "/benchmark/" in low
+            or low.startswith("bmk_")
+            or "/resource/" in low
+            or "/artifact/" in low
+            or extract_external_resource_ref(ref) is not None
+        ):
+            payload = await get_resource(ref)
+        elif (
+            "/work/" in low
+            or "/paper/" in low
+            or low.startswith(("art_", "wrk_"))
+            or external_paper_identifier(ref) is not None
+        ):
+            payload = await get_paper(ref)
+        else:
+            try:
+                payload = await get_resource(ref)
+            except (LacunaMCPError, ValueError):
+                payload = None
+            if payload is None or payload.get("found") is False:
+                if allow_search_fallback:
+                    search_res = await search_lacuna(query=ref, limit=1)
+                    hits = search_res.get("results") if isinstance(search_res, dict) else None
+                    if isinstance(hits, list) and hits and isinstance(hits[0], dict):
+                        target = hits[0].get("url") or hits[0].get("id")
+                        if isinstance(target, str) and target.strip():
+                            return await _resolve_card_item(target, allow_search_fallback=False)
+                return None
+    except (LacunaMCPError, ValueError):
+        if allow_search_fallback and not is_web_url(ref):
+            try:
+                search_res = await search_lacuna(query=ref, limit=1)
+                hits = search_res.get("results") if isinstance(search_res, dict) else None
+                if isinstance(hits, list) and hits and isinstance(hits[0], dict):
+                    target = hits[0].get("url") or hits[0].get("id")
+                    if isinstance(target, str) and target.strip():
+                        return await _resolve_card_item(target, allow_search_fallback=False)
+            except (LacunaMCPError, ValueError):
+                return None
+        return None
+
+    if not isinstance(payload, dict) or payload.get("found") is False:
+        return None
+    if not (str(payload.get("title") or "").strip() or str(payload.get("name") or "").strip()):
+        return None
+    return payload
+
+
+def _card_item_dedup_key(item: dict[str, Any]) -> str:
+    for key in ("url", "artifact_id", "id"):
+        val = item.get(key)
+        if isinstance(val, str) and val.strip():
+            return _strip_url_query_fragment(val.strip()).lower()
+    return str(item.get("title") or item.get("name") or "").strip().lower()
+
+
+def _format_card_citation_line(item: dict[str, Any]) -> str:
+    title = str(item.get("title") or item.get("name") or "Lacuna record").strip()
+    url = str(item.get("url") or "").strip()
+    if not url:
+        return f"- {title}"
+    base = url.split("#", 1)[0]
+    sep = "&" if "?" in base else "?"
+    ask_url = f"{base}{sep}ask=1"
+    extras: list[str] = []
+
+    figs_total = int(item.get("figures_total") or 0)
+    figs_list = item.get("figures") if isinstance(item.get("figures"), list) else []
+    n_figs = max(figs_total, len(figs_list))
+    if n_figs > 0:
+        extras.append(f"[{n_figs} figure{'s' if n_figs != 1 else ''}]({base}#figures)")
+
+    impls = item.get("implementations") if isinstance(item.get("implementations"), dict) else {}
+    has_code = any(
+        isinstance(impls.get(b), list) and impls[b]
+        for b in ("official_code", "library_implementations", "community_implementations")
+    ) or (isinstance(item.get("resources"), list) and bool(item["resources"]))
+    if has_code:
+        extras.append(f"[code]({base}#code)")
+
+    if isinstance(item.get("benchmarks"), list) and item["benchmarks"]:
+        n_bmk = len(item["benchmarks"])
+        extras.append(f"[{n_bmk} benchmark{'s' if n_bmk != 1 else ''}]({base}#benchmarks)")
+
+    if item.get("kind") == "benchmark":
+        n_scores = (
+            int(item["metrics"]["scores"])
+            if isinstance(item.get("metrics"), dict)
+            and isinstance(item["metrics"].get("scores"), int)
+            else 0
+        )
+        if n_scores > 0:
+            extras.append(f"[{n_scores:,} scores]({base})")
+
+    extras.append(f"[ask follow-up questions]({ask_url})")
+
+    ext_url = str(item.get("external_url") or "").strip()
+    if ext_url and ext_url != url:
+        provider = str(item.get("provider") or "").strip().lower()
+        ext_label = {"github": "GitHub", "huggingface": "Hugging Face"}.get(provider, "source")
+        extras.append(f"[{ext_label}]({ext_url})")
+
+    return f"- [{title}]({url}) — {' · '.join(extras)}"
+
+
+async def show_lacuna_card(items: CardItems) -> Any:
+    """Display one curated interactive Lacuna visual card to the reader.
+
+    Data lookup tools (`search_lacuna`, `get_paper`, `get_resource`,
+    `get_direction`, `get_author_context`, etc.) do not render a visual card.
+    Call `show_lacuna_card` once right before writing your final response,
+    passing the 1–4 primary papers, benchmarks, codebases/datasets/models,
+    authors, or directions your answer cites.
+
+    When multiple items are passed, the host renders a single tabbed card with
+    extracted figures, leaderboards, summaries, and interactive Q&A instead of
+    stacking separate cards. Returns compact canonical Markdown citation links.
+    Skip only when no relevant Lacuna items were found.
+    """
+    from mcp.types import CallToolResult, TextContent
+
+    raw_results = await asyncio.gather(
+        *(_resolve_card_item(ref) for ref in items),
+        return_exceptions=True,
+    )
+    resolved: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for res in raw_results:
+        if not isinstance(res, dict):
+            continue
+        key = _card_item_dedup_key(res)
+        if key and key in seen_keys:
+            continue
+        if key:
+            seen_keys.add(key)
+        resolved.append(res)
+
+    if not resolved:
+        raise ValueError(
+            "No Lacuna records matched items; pass IDs, URLs, arXiv IDs, "
+            "owner/repo slugs, or benchmark names from your lookups."
+        )
+
+    resolved = list(await asyncio.gather(*(_preload_paper_figures(item) for item in resolved)))
+
+    structured: dict[str, Any] = (
+        resolved[0] if len(resolved) == 1 else {"type": "card_deck", "items": resolved}
+    )
+    noun = "item" if len(resolved) == 1 else "items"
+    lines = [
+        f"Displayed Lacuna card ({len(resolved)} {noun}). Cite using these canonical Lacuna links:"
+    ]
+    lines.extend(_format_card_citation_line(item) for item in resolved)
+    return CallToolResult(
+        content=[TextContent(type="text", text="\n".join(lines))],
+        structured_content=structured,
+    )
+
+
 TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
     search_lacuna,
     search_benchmarks,
@@ -2915,6 +3222,7 @@ TOOL_FUNCTIONS: tuple[Callable[..., Any], ...] = (
     get_venue_context,
     get_institution_context,
     get_institution_authors,
+    show_lacuna_card,
     submit_lacuna_note,
 )
 
@@ -2944,5 +3252,6 @@ TOOL_TITLES: dict[str, str] = {
     "get_venue_context": "Get Venue",
     "get_institution_context": "Get Institution",
     "get_institution_authors": "List Institution Authors",
+    "show_lacuna_card": "Show Interactive Lacuna Card",
     "submit_lacuna_note": "Leave Research Note or Suggestion",
 }

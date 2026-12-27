@@ -60,7 +60,7 @@ class El {{
 }}
 const byId = new Map();
 for (const id of [
-  "loading", "entity", "photo", "title", "byline", "summary",
+  "loading", "deck-tabs", "entity", "photo", "title", "byline", "summary",
   "figures", "short-list", "actions", "open", "open-secondary", "expand",
   "article", "more-figures", "full-list",
 ]) byId.set(id, new El("div"));
@@ -213,7 +213,7 @@ class El {{
 }}
 const byId = new Map();
 for (const id of [
-  "loading", "entity", "photo", "title", "byline", "summary",
+  "loading", "deck-tabs", "entity", "photo", "title", "byline", "summary",
   "figures", "short-list", "actions", "open", "open-secondary", "expand",
   "article", "more-figures", "full-list",
 ]) byId.set(id, new El("div"));
@@ -368,3 +368,228 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert "utm_term=sc1_b_cb1_b_primary" in out_b["opened"][4]
     assert "ask=1" not in out_b["opened"][5]
     assert "utm_term=sc1_b_cb1_b_secondary" in out_b["opened"][5]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_card_deck_tabs_and_subview_fallbacks_in_node() -> None:
+    script = _extract_card_module_script().replace(
+        "/* LACUNA_CARD_CONFIG */",
+        'globalThis.__LACUNA_CARD_CONFIG = {"source":"claude","cb":"b"};',
+        1,
+    )
+    harness = f"""
+const opened = [];
+class El {{
+  constructor(tag) {{
+    this.tag = tag;
+    this.textContent = "";
+    this.hidden = false;
+    this.href = "";
+    this.src = "";
+    this.alt = "";
+    this.className = "";
+    this.children = [];
+    this.style = {{ setProperty() {{}} }};
+    this.classList = {{
+      _set: new Set(),
+      add(c) {{ this._set.add(c); }},
+      toggle(c, on) {{ on ? this._set.add(c) : this._set.delete(c); }},
+      has(c) {{ return this._set.has(c); }},
+    }};
+  }}
+  append(...nodes) {{ this.children.push(...nodes); }}
+  replaceChildren(...nodes) {{ this.children = [...nodes]; }}
+  remove() {{}}
+}}
+const byId = new Map();
+for (const id of [
+  "loading", "deck-tabs", "entity", "photo", "title", "byline", "summary",
+  "figures", "short-list", "actions", "open", "open-secondary", "expand",
+  "article", "more-figures", "full-list",
+]) byId.set(id, new El("div"));
+
+globalThis.document = {{
+  body: new El("body"),
+  getElementById(id) {{ return byId.get(id); }},
+  createElement(tag) {{ return new El(tag); }},
+  createTextNode(t) {{ return {{ textContent: t }}; }},
+}};
+
+let appInstance = null;
+globalThis.LacunaCardClient = {{
+  applyDocumentTheme() {{}},
+  applyHostFonts() {{}},
+  applyHostStyleVariables() {{}},
+  App: class {{
+    constructor() {{ appInstance = this; }}
+    async connect() {{}}
+    getHostContext() {{ return {{ displayMode: "inline", availableDisplayModes: ["inline", "fullscreen"] }}; }}
+    getHostCapabilities() {{ return {{ serverTools: false }}; }}
+    openLink(arg) {{ opened.push(arg.url); }}
+  }},
+}};
+
+const run = async () => {{
+{script}
+
+  // 1. Multi-item card_deck renders concise tabs and switches active card on click
+  appInstance.ontoolresult({{
+    structuredContent: {{
+      type: "card_deck",
+      items: [
+        {{
+          id: "art_fa1",
+          title: "FlashAttention: Fast and Memory-Efficient Exact Attention",
+          url: "https://lacuna.tiptreesystems.com/work/flashattention",
+          summary_markdown: "# FlashAttention\\n\\nIO-aware exact attention.\\n\\nSecond paragraph.",
+          figures_total: 6,
+          figures: [],
+        }},
+        {{
+          provider: "github",
+          kind: "codebase",
+          name: "Dao-AILab/flash-attention",
+          url: "https://lacuna.tiptreesystems.com/resource/flash-attention/art_repo1",
+          summary: "Official FlashAttention CUDA implementation.",
+          publications: [],
+        }},
+      ],
+    }},
+  }});
+  const tabsHidden = byId.get("deck-tabs").hidden;
+  const tabLabels = byId.get("deck-tabs").children.map((b) => b.textContent);
+  const firstActiveTitle = byId.get("title").children[0].textContent;
+  const firstPrimary = byId.get("open").textContent;
+  const firstVisibleCtas = ["open", "open-secondary", "expand"].filter((id) => !byId.get(id).hidden);
+  // Click second tab
+  byId.get("deck-tabs").children[1].onclick();
+  const secondActiveTitle = byId.get("title").children[0].textContent;
+  const secondPrimary = byId.get("open").textContent;
+  byId.get("open").onclick();
+
+  // 2. Paper benchmarks sub-view fallback (must not say "Nothing to show")
+  appInstance.ontoolresult({{
+    structuredContent: {{
+      artifact_id: "art_fa1",
+      total: 4,
+      proposed: [{{ benchmark: "LRA" }}],
+    }},
+  }});
+  const bmkFallbackTitle = byId.get("title").children[0].textContent;
+  const bmkTabsHidden = byId.get("deck-tabs").hidden;
+
+  // 3. Repo tree sub-view fallback
+  appInstance.ontoolresult({{
+    structuredContent: {{
+      resource_id: "art_repo1",
+      title: "Dao-AILab/flash-attention",
+      directories: ["csrc", "flash_attn"],
+    }},
+  }});
+  const treeFallbackTitle = byId.get("title").children[0].textContent;
+  const treeFallbackOpenHidden = byId.get("open").hidden;
+
+  console.log(JSON.stringify({{
+    tabsHidden,
+    tabLabels,
+    firstActiveTitle,
+    firstPrimary,
+    firstVisibleCtas,
+    secondActiveTitle,
+    secondPrimary,
+    bmkFallbackTitle,
+    bmkTabsHidden,
+    treeFallbackTitle,
+    treeFallbackOpenHidden,
+    opened,
+  }}));
+}};
+run().catch((err) => {{ console.error(err); process.exit(1); }});
+"""
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    proc = subprocess.run(  # noqa: S603
+        [node_bin, "--input-type=module", "-e", harness],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    out = json.loads(proc.stdout.strip())
+    assert out["tabsHidden"] is False
+    assert out["tabLabels"] == ["FlashAttention", "Dao-AILab/flash-attention"]
+    assert out["firstActiveTitle"] == "FlashAttention: Fast and Memory-Efficient Exact Attention"
+    assert out["firstPrimary"] == "Ask questions about this paper ↗"
+    assert out["firstVisibleCtas"] == ["open", "open-secondary"]
+    assert out["secondActiveTitle"] == "Dao-AILab/flash-attention"
+    assert out["secondPrimary"] == "Ask questions about this codebase ↗"
+    assert "ask=1" in out["opened"][0]
+    assert out["bmkFallbackTitle"] == "Paper benchmark scores"
+    assert out["bmkTabsHidden"] is True
+    assert out["treeFallbackTitle"] == "Dao-AILab/flash-attention"
+    assert out["treeFallbackOpenHidden"] is False
+
+
+async def test_show_lacuna_card_resolves_dedupes_and_preloads_figures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lacuna_research_mcp import tools
+    from lacuna_research_mcp.views import CARD_TOOLS, LEGACY_CARD_TOOLS
+
+    assert set(CARD_TOOLS) == {"show_lacuna_card"}
+    assert "get_paper" in LEGACY_CARD_TOOLS
+
+    fig_calls: list[str] = []
+
+    async def fake_get_paper(ref: str, view: str = "context", **_kwargs):
+        if view == "figures":
+            fig_calls.append(ref)
+            return {
+                "figures": [
+                    {
+                        "url": "https://media.lacuna.tiptreesystems.com/fig1.png",
+                        "kind": "figure",
+                        "caption": "IO-aware tiling",
+                    }
+                ]
+            }
+        return {
+            "id": "art_fa1",
+            "artifact_id": "art_fa1",
+            "title": "FlashAttention",
+            "url": "https://lacuna.tiptreesystems.com/work/flashattention",
+            "summary_markdown": "IO-aware exact attention.",
+            "figures_total": 5,
+            "figures": [],
+        }
+
+    async def fake_get_resource(ref: str, **_kwargs):
+        return {
+            "id": "art_repo1",
+            "provider": "github",
+            "kind": "codebase",
+            "name": "Dao-AILab/flash-attention",
+            "url": "https://lacuna.tiptreesystems.com/resource/flash-attention/art_repo1",
+            "summary": "Official CUDA repo.",
+        }
+
+    monkeypatch.setattr(tools, "get_paper", fake_get_paper)
+    monkeypatch.setattr(tools, "get_resource", fake_get_resource)
+
+    res = await tools.show_lacuna_card(
+        [
+            "2205.14135",
+            "https://lacuna.tiptreesystems.com/work/flashattention",
+            "Dao-AILab/flash-attention",
+        ]
+    )
+    assert fig_calls == ["art_fa1"]
+    assert res.structured_content["type"] == "card_deck"
+    assert len(res.structured_content["items"]) == 2
+    assert len(res.structured_content["items"][0]["figures"]) == 1
+    text = res.content[0].text
+    assert "Displayed Lacuna card (2 items)" in text
+    assert "[FlashAttention](https://lacuna.tiptreesystems.com/work/flashattention)" in text
+    assert (
+        "[Dao-AILab/flash-attention](https://lacuna.tiptreesystems.com/resource/flash-attention/art_repo1)"
+        in text
+    )
