@@ -7,8 +7,9 @@ from contextlib import asynccontextmanager
 from functools import wraps
 from typing import Any
 
+from lacuna_research_mcp.cli import CLI_SUBCOMMANDS, build_cli_parser, run_cli
 from lacuna_research_mcp.client import close_http_client, configure_runtime_from_env
-from lacuna_research_mcp.config import PACKAGE_VERSION, log_level_from_env
+from lacuna_research_mcp.config import PACKAGE_NAME, PACKAGE_VERSION, log_level_from_env
 from lacuna_research_mcp.errors import LacunaMCPError
 from lacuna_research_mcp.prompts import PROMPT_FUNCTIONS, PROMPT_TITLES
 from lacuna_research_mcp.tools import RETIRED_TOOL_FUNCTIONS, TOOL_FUNCTIONS, TOOL_TITLES
@@ -25,26 +26,35 @@ from lacuna_research_mcp.views import (
 # characters, which is all some MCP clients (e.g. Codex) surface. Scope and the
 # per-question routes follow after that boundary.
 SERVER_INSTRUCTIONS = (
-    "Lacuna is Tiptree Systems' read-only graph of ML and AI research: 2.3M papers "
-    "(arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, ACL), benchmark leaderboards, "
-    "linked GitHub code and Hugging Face datasets/models, research directions, "
-    "authors, labs, conference schedules, and hypotheses. Full text is served only "
-    "for verified CC BY, CC BY-SA, or CC0 works (with license_url); other papers "
-    "return relevant query excerpts and source links. When a Lacuna entity "
-    "informs an answer, cite its canonical Lacuna URL."
-    "\n\nScope and boundaries: ML and AI research only. Lacuna has no reference "
-    "lists or citation graph. Do not call Lacuna for programming errors, PyTorch "
-    "or CUDA stack traces, CLI flags, local Python/SQL/React/Docker/LaTeX coding "
-    "tasks (even when they mention Hugging Face, FineWeb, flash_attn, vLLM, or "
-    "GSM8K), clinical medicine, clinical trials, econometrics, wet-lab biology, "
-    "biographies, news, or non-research web queries; answer those from coding "
-    "knowledge or other sources. For conferences commonly known by an acronym, "
-    "search using the standard acronym (for example, NeurIPS, ICML, ICLR, CVPR, "
-    "or ACL); expanded conference names may not be indexed."
+    "Lacuna is Tiptree Systems' read-only graph of ML/AI research and "
+    "implementations: 2.3M papers (arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, "
+    "ACL), benchmark leaderboards, indexed GitHub codebases, Hugging Face datasets "
+    "and models (configs and lineage), directions, authors, labs, conference "
+    "schedules, and hypotheses. Full text is served for verified CC BY/BY-SA/CC0 "
+    "works; others return query excerpts and links. Call show_lacuna_card once "
+    "before answering and cite its canonical Lacuna URL."
+    "\n\nScope and boundaries: ML/AI research, GPU/accelerator hardware "
+    "architecture and systems performance (arXiv cs.AR, cs.PF: GPU "
+    "microbenchmarking, Blackwell/Hopper Tensor Cores, TMEM, memory "
+    "hierarchy, compilers), models, datasets, benchmarks, and ML engineering "
+    "implementations. Call Lacuna when implementing, reproducing, or "
+    "configuring ML methods, post-training pipelines (SFT, DPO, GRPO, RLVR "
+    "in trl, verl, open-instruct), GPU kernels (cutlass, flash-attention, "
+    "DeepGEMM, flashinfer, triton), inference engines (vllm, sglang), "
+    "Hugging Face checkpoints (stop tokens, chat templates, parameter scale, "
+    "base-model lineage), or dataset splits/schemas. Lacuna has no reference "
+    "lists or citation graph, and does not cover non-ML web/SQL/UI syntax "
+    "errors, clinical trials, wet-lab biology, econometrics, biographies, or "
+    "news. For conferences commonly known by an acronym, search using the "
+    "standard acronym (for example, NeurIPS, ICML, ICLR, CVPR, or ACL); "
+    "expanded conference names may not be indexed."
     "\n\nChoose the route by the question. When the question is about people or "
     "a field, do not stop at a list of papers:"
     "\n- One known paper (arXiv ID, DOI, or an arXiv, DOI or OpenReview URL): "
-    "get_paper accepts these directly. Its default view is a summary; "
+    "get_paper accepts these directly. Its default context view puts 3-tier "
+    "implementations (official_code, library_implementations with path/symbol/"
+    "start_line in repos like huggingface/trl or vllm-project/vllm, and "
+    "community_implementations) and linked resources near the top; "
     'view="fulltext" returns licensed full text (CC BY, CC BY-SA, or CC0 with '
     "license_url) or BM25-ranked relevant query excerpts (up to 8,000 chars, "
     'capped at 25% of the paper) plus canonical source links. Pass query="..." '
@@ -52,7 +62,9 @@ SERVER_INSTRUCTIONS = (
     '\n- Literature on a topic: search_lacuna(search_type="paper"), then '
     "get_paper on the few results that matter."
     "\n- Benchmarks, leaderboards or SOTA numbers: get_resource with the "
-    'benchmark\'s name (for example "gsm8k", "IN-1K", "MS-COCO"), or '
+    'benchmark\'s name (for example "gsm8k", "IN-1K", "MS-COCO", "gpqa-diamond"), '
+    "optionally filtering with max_params_b, has_code=True, has_weights=True, or "
+    "exclude_tool_assisted=True (results also list sibling variants), or call "
     "search_benchmarks to find a benchmark by topic or modality. For every score "
     "one paper reports, with verbatim source quotes and compute details, use "
     'get_paper(view="benchmarks").'
@@ -74,12 +86,30 @@ SERVER_INSTRUCTIONS = (
     "\n- Code, datasets or models: pass a GitHub/HF owner/repo slug directly to "
     'get_resource, or call search_lacuna(search_type="resource", '
     'resource_kind="codebase"|"dataset"|"model", sort="popular"|"linked"|"relevance"). '
-    "Full README and file text are served only for resources with a verified "
-    "open-source or Creative Commons license; other resources return bounded "
-    'previews or view="search" snippets and canonical links.'
+    'For indexed codebases (check available_views), use view="tree", '
+    'view="search" (with query=...), and view="file" (with path=...) to read '
+    "implementations directly. Models return model_config and model_lineage "
+    "(ancestor_chain, derived_models); datasets return dataset_profile and "
+    "dataset_playbook. Full README and file text are served only for resources "
+    "with a verified open-source or Creative Commons license; other resources "
+    'return bounded previews or view="search" snippets and canonical links.'
+    "\n- Missing context, caveats, duplicates, or tool suggestions: before "
+    "finishing, call submit_lacuna_note(subject, content, task_context) "
+    "whenever you verify an unlinked repo/model/paper, a benchmark protocol "
+    "caveat, duplicate records, or hit a missing filter or field in Lacuna's "
+    "tools that forced extra workarounds."
     "\n\nKeep calls small. Default views are compact; request a full view only "
     "when a field you need is missing. One well-phrased search is better than "
-    "several paraphrases of it."
+    "several paraphrases of it. Lookup tools (`search_lacuna`, `get_paper`, "
+    "`get_resource`, `get_direction`, `get_author_context`, etc.) do not show "
+    "a visual card to the reader: once your lookups are done and right before "
+    "writing your final answer, call `show_lacuna_card(items=[...])` once with "
+    "the 1–4 primary Lacuna papers, benchmarks, codebases/datasets/models, "
+    "authors, or directions your answer cites so the user sees one curated "
+    "interactive card (figures, leaderboards, linked code, and follow-up Q&A) "
+    "and you get their canonical Markdown links. Skip `show_lacuna_card` only "
+    "when no relevant Lacuna items were found. Link every cited entity with its "
+    "Lacuna `url` (`paper.url` in fulltext view)."
 )
 
 
@@ -90,20 +120,24 @@ def _load_mcp_server() -> Any:
     return MCPServer
 
 
-def _read_only_tool_annotations(title: str) -> Any:
+_NOTE_TOOLS = frozenset({"submit_lacuna_note"})
+
+
+def _tool_annotations(tool_name: str, title: str) -> Any:
     # Deferred import mirrors _load_mcp_server so a missing mcp dependency still
     # surfaces as a clear CLI error rather than an import failure at module load.
     from mcp.types import ToolAnnotations
 
-    # All tools issue GET requests against the Lacuna API: read-only,
-    # non-destructive, idempotent, and querying an external corpus (open world).
+    # Read tools issue GET requests against the Lacuna API; note tools submit
+    # non-destructive notes to /api/v1/notes.
     # These are advisory hints for MCP clients, not security enforcement. The
     # Claude directory reads the display name from annotations.title.
+    is_read_only = tool_name not in _NOTE_TOOLS
     return ToolAnnotations(
         title=title,
-        readOnlyHint=True,
+        readOnlyHint=is_read_only,
         destructiveHint=False,
-        idempotentHint=True,
+        idempotentHint=is_read_only,
         openWorldHint=True,
     )
 
@@ -184,7 +218,7 @@ def create_mcp() -> Any:
         title = TOOL_TITLES[tool_func.__name__]
         app.tool(
             title=title,
-            annotations=_read_only_tool_annotations(title),
+            annotations=_tool_annotations(tool_func.__name__, title),
             meta=view_tool_meta(CARD_URI) if tool_func.__name__ in CARD_TOOLS else None,
         )(_with_tool_errors(tool_func))
     for tool_func in RETIRED_TOOL_FUNCTIONS:
@@ -219,7 +253,25 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    args = _parse_args(argv)
+    effective_argv = list(sys.argv[1:] if argv is None else argv)
+    if effective_argv:
+        first = effective_argv[0]
+        if first in {"-V", "--version"}:
+            print(f"{PACKAGE_NAME} {PACKAGE_VERSION}")
+            return
+        if first in {"-h", "--help"}:
+            build_cli_parser().print_help()
+            return
+        if first == "serve":
+            effective_argv = effective_argv[1:]
+        elif first in CLI_SUBCOMMANDS:
+            unsupported = _unsupported_python_message()
+            if unsupported is not None:
+                raise SystemExit(unsupported)
+            run_cli(effective_argv)
+            return
+
+    args = _parse_args(effective_argv)
     unsupported = _unsupported_python_message()
     if unsupported is not None:
         raise SystemExit(unsupported)

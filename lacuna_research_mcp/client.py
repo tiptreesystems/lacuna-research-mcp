@@ -185,11 +185,20 @@ class _RequestAttempt:
     elapsed_seconds: float
 
 
-async def _perform_request(url: str, params: dict[str, Any] | None) -> _RequestAttempt:
+async def _perform_request(
+    method: str,
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
+) -> _RequestAttempt:
     started_at = time.monotonic()
     try:
         client = await get_http_client()
-        response = await client.get(url, params=params)
+        if method == "POST":
+            response = await client.post(url, params=params, json=json_body)
+        else:
+            response = await client.get(url, params=params)
     except httpx.TimeoutException as exc:
         return _RequestAttempt(None, exc, time.monotonic() - started_at)
     except httpx.TransportError as exc:
@@ -333,7 +342,7 @@ async def api_get(path: str, *, params: dict[str, Any] | None = None) -> Any:
     config = runtime_config()
     url = f"{config.site_url}{path}"
     for attempt_index in range(config.max_retries + 1):
-        attempt = await _perform_request(url, params)
+        attempt = await _perform_request("GET", url, params=params)
         _log_slow_response(url, attempt)
         if _should_retry(attempt, attempt_index, config.max_retries):
             _log_retry(url, attempt, attempt_index, config.max_retries)
@@ -342,6 +351,36 @@ async def api_get(path: str, *, params: dict[str, Any] | None = None) -> Any:
 
         response = _terminal_response_or_raise(url, attempt, config)
         return _parse_json_response(response, config)
+
+    raise RuntimeError("Lacuna API retry loop exited without making a request")  # pragma: no cover
+
+
+async def api_post(
+    path: str,
+    *,
+    json_body: dict[str, Any],
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    config = runtime_config()
+    url = f"{config.site_url}{path}"
+    for attempt_index in range(config.max_retries + 1):
+        attempt = await _perform_request("POST", url, params=params, json_body=json_body)
+        _log_slow_response(url, attempt)
+        if _should_retry(attempt, attempt_index, config.max_retries):
+            _log_retry(url, attempt, attempt_index, config.max_retries)
+            await _sleep_before_retry(attempt, attempt_index)
+            continue
+
+        response = _terminal_response_or_raise(url, attempt, config)
+        payload = _parse_json_response(response, config)
+        if not isinstance(payload, dict):
+            message = (
+                f"Lacuna API returned {type(payload).__name__} for {path}; expected JSON object"
+            )
+            logger.error(message)
+            raise LacunaMCPError(message)
+        payload.pop("_mcp_meta", None)
+        return payload
 
     raise RuntimeError("Lacuna API retry loop exited without making a request")  # pragma: no cover
 
