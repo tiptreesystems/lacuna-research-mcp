@@ -10,6 +10,7 @@
   <a href="https://registry.modelcontextprotocol.io/?q=io.github.tiptreesystems%2Flacuna-research-mcp"><img src="https://img.shields.io/badge/MCP-stdio_%7C_HTTP-7C3AED" alt="MCP stdio and Streamable HTTP" /></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11+" /></a>
   <a href="https://github.com/tiptreesystems/lacuna-research-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license" /></a>
+  <a href="https://glama.ai/mcp/servers/tiptreesystems/lacuna-research-mcp"><img src="https://glama.ai/mcp/servers/tiptreesystems/lacuna-research-mcp/badges/score.svg" alt="lacuna-research-mcp score on Glama" /></a>
 </p>
 
 # Lacuna Research MCP
