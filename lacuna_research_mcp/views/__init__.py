@@ -18,10 +18,10 @@ VIEW_MIME_TYPE = "text/html;profile=mcp-app"
 # One view draws every card.
 CARD_URI = "ui://lacuna-research/card"
 
-# The tools whose result gets a card: the ones that return one thing. A host
-# draws a card for every call, and one answer makes several search and list
-# calls, so those tools have none.
-CARD_TOOLS = frozenset(
+# Previous single-entity card tools, retained for hosts with locked directory
+# snapshots (such as ChatGPT) that have not yet refreshed to include
+# ``show_lacuna_card``.
+LEGACY_CARD_TOOLS = frozenset(
     {
         "get_paper",
         "get_author_context",
@@ -32,6 +32,11 @@ CARD_TOOLS = frozenset(
         "get_resource",
     }
 )
+
+# Only the dedicated presenter tool declares ``_meta.ui.resourceUri`` so lookup
+# calls (searches, fulltext reads, repo file reads) stay silent and the model
+# renders one curated card (or multi-item tabbed card) right before answering.
+CARD_TOOLS = frozenset({"show_lacuna_card"})
 
 # A host blocks every origin a view does not declare. Paper figures come from
 # Lacuna, which redirects each one to its media host, where author photos also
