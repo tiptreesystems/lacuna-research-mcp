@@ -2718,6 +2718,10 @@ async def search_conference_schedule(
     """Search a conference edition's schedule on Lacuna (for example NeurIPS 2026
     across Sydney, Atlanta, and Paris).
 
+    For deadlines, pass the edition's `year` explicitly (the default is 2026)
+    and use view="overview". The `deadlines` block lists known submission
+    and decision dates with the official link, even before the program exists.
+
     `view` controls granularity:
     - "overview" (~2-3 KB): deadlines, hubs, days, event_type_counts, and
       session_names — ideal first call to orient on a conference.
