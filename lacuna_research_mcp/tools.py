@@ -1669,7 +1669,10 @@ async def _resolve_external_resource(
 ) -> dict[str, Any]:
     resolved_id: str | None = None
     try:
-        payload = await api_payload("/api/v1/resources/resolve", params={"ref": raw_ref})
+        resolve_params: dict[str, Any] = {"ref": raw_ref}
+        if view != "full":
+            resolve_params["id_only"] = "true"
+        payload = await api_payload("/api/v1/resources/resolve", params=resolve_params)
         rid = payload.get("id") or payload.get("resource_id")
         if rid:
             resolved_id = str(rid)
