@@ -184,6 +184,7 @@
     <div id="short-list" hidden></div>
     <div id="actions" class="actions">
       <button id="open" class="primary" type="button">Open on Lacuna</button>
+      <button id="open-secondary" class="quiet" type="button" hidden></button>
       <button id="expand" class="quiet" type="button" hidden>Read the summary</button>
     </div>
     <div id="article" class="article" hidden></div>
@@ -196,6 +197,10 @@
   // card_html() puts the MCP Apps client in the script above this one.
   const { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } =
     globalThis.LacunaCardClient;
+
+  /* LACUNA_CARD_CONFIG */
+  const CARD_CONFIG = globalThis.__LACUNA_CARD_CONFIG ?? null;
+  const CTA_ARM = CARD_CONFIG?.cb === "b" ? "b" : "a";
 
   const $ = (id) => document.getElementById(id);
   const LACUNA_ORIGIN = "https://lacuna.tiptreesystems.com";
@@ -220,29 +225,60 @@
   const lacunaUrl = (value) => urlOn(value, [LACUNA_ORIGIN]);
   const photoUrl = (value) => urlOn(value, [LACUNA_ORIGIN, MEDIA_ORIGIN]);
   const figureUrl = photoUrl;
-  const taggedCardUrl = (rawUrl) => {
+  const withAskParam = (rawUrl) => {
+    const clean = lacunaUrl(rawUrl);
+    if (!clean) return null;
+    const u = new URL(clean);
+    u.searchParams.set("ask", "1");
+    return u.href;
+  };
+  const inheritUtmParams = (targetUrl, sampleUrl, defaultTool = "") => {
+    const clean = lacunaUrl(targetUrl);
+    if (!clean) return null;
+    const u = new URL(clean);
+    const sampleClean = lacunaUrl(sampleUrl);
+    if (sampleClean) {
+      const sample = new URL(sampleClean);
+      for (const key of ["utm_source", "utm_content", "utm_campaign", "utm_term"]) {
+        const val = sample.searchParams.get(key);
+        if (val && !u.searchParams.has(key)) u.searchParams.set(key, val);
+      }
+    }
+    if (defaultTool && !u.searchParams.has("utm_content") && (u.searchParams.has("utm_source") || CARD_CONFIG?.source)) {
+      u.searchParams.set("utm_content", defaultTool);
+    }
+    return u.href;
+  };
+  const taggedCardUrl = (rawUrl, slot = "") => {
     const clean = lacunaUrl(rawUrl);
     if (!clean) return null;
     const u = new URL(clean);
     if (!u.searchParams.has("utm_source")) {
-      u.searchParams.set("utm_source", "mcp_card");
+      u.searchParams.set("utm_source", CARD_CONFIG?.source || "mcp_card");
     }
     u.searchParams.set("utm_medium", "mcp_card");
+    if (CARD_CONFIG?.campaign && !u.searchParams.has("utm_campaign")) {
+      u.searchParams.set("utm_campaign", CARD_CONFIG.campaign);
+    }
+    const baseTerm = CARD_CONFIG?.term || u.searchParams.get("utm_term") || "";
+    if (baseTerm) {
+      u.searchParams.set("utm_term", slot ? `${baseTerm}_${slot}` : baseTerm);
+    }
     return u.href;
   };
-  const openCardLink = (rawUrl) => {
-    const target = taggedCardUrl(rawUrl);
+  const openCardLink = (rawUrl, slot = "") => {
+    const target = taggedCardUrl(rawUrl, slot);
     if (target) app.openLink({ url: target });
   };
 
   // A link to a Lacuna page. The host opens it; the frame itself cannot navigate.
-  const linkNode = (text, url) => {
+  const linkNode = (text, url, slot = "link") => {
     const link = document.createElement("a");
-    link.href = taggedCardUrl(url) ?? url;
+    link.href = taggedCardUrl(url, slot) ?? url;
     link.textContent = text;
     link.onclick = (event) => {
       event.preventDefault();
-      openCardLink(url);
+      openCardLink(url, slot);
     };
     return link;
   };
@@ -468,9 +504,10 @@
       figure.caption_origin !== "extracted" && typeof figure.caption === "string" ? figure.caption : "";
     image.src = figureUrl(figure.url);
     image.alt = typeof figure.accessibility_alt === "string" ? figure.accessibility_alt : label;
-    if (card?.url) {
+    const figureTarget = card?.titleUrl ?? card?.url;
+    if (figureTarget) {
       image.classList.add("clickable");
-      image.onclick = () => openCardLink(card.url);
+      image.onclick = () => openCardLink(figureTarget, "figure");
     }
     image.onerror = () => {
       node.remove();
@@ -588,8 +625,107 @@
       ? { ...figure, url: figure.url ?? figure.src, kind: figure.kind ?? "figure",
           accessibility_alt: figure.accessibility_alt ?? figure.alt }
       : null;
+  const EXPLORE_VIEWS = {
+    paper: "papers", work: "papers", cluster: "directions", author: "authors",
+    resource: "artifacts", artifact: "artifacts", venue: "venues",
+    institution: "institutions", hypothesis: "hypotheses",
+  };
+  const applyCtaArm = (desc, askNoun) => {
+    if (CTA_ARM !== "b" || !desc?.url || !askNoun) return desc;
+    const askUrl = withAskParam(desc.url);
+    if (!askUrl) return desc;
+    return {
+      ...desc,
+      titleUrl: desc.titleUrl ?? desc.url,
+      url: askUrl,
+      openLabel: `Ask questions about this ${askNoun} ↗`,
+      secondaryUrl: desc.url,
+      secondaryLabel: desc.openLabel || "Open on Lacuna ↗",
+    };
+  };
+  const compactOnLacuna = (raw) => {
+    if (typeof raw === "string") {
+      return raw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 2).join(" · ");
+    }
+    if (Array.isArray(raw)) {
+      return raw.map((s) => text(s).trim()).filter(Boolean).slice(0, 2).join(" · ");
+    }
+    if (raw && typeof raw === "object" && typeof raw.summary === "string") {
+      return raw.summary.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 2).join(" · ");
+    }
+    return "";
+  };
   const describe = (payload) => {
     const named = text(payload.title) || text(payload.name);
+    if (Array.isArray(payload.results) && !named) {
+      const q = text(payload.query);
+      const total = Number.isInteger(payload.total_results)
+        ? payload.total_results
+        : payload.results.length;
+      const searchType = text(payload.search_type || payload.type).toLowerCase();
+      const exploreView = EXPLORE_VIEWS[searchType] ?? "";
+      const exploreParams = new URLSearchParams();
+      if (q) exploreParams.set("q", q);
+      if (exploreView) exploreParams.set("view", exploreView);
+      const rawBrowseUrl = `${LACUNA_ORIGIN}/explore${exploreParams.toString() ? `?${exploreParams}` : ""}`;
+      const sampleUrl = payload.results.map((item) => item?.url).find((u) => lacunaUrl(u)) ?? null;
+      const browseUrl = inheritUtmParams(rawBrowseUrl, sampleUrl, "search_lacuna");
+      const askUrl = withAskParam(browseUrl);
+      const resultNote = (item) => {
+        const parts = [];
+        const vy = venueAndYear(item);
+        if (vy) parts.push(vy);
+        const onLacuna = compactOnLacuna(item.on_lacuna);
+        if (onLacuna) parts.push(onLacuna);
+        return parts.join(" · ");
+      };
+      const items = rows(
+        payload.results,
+        (item) => item.title ?? item.name,
+        resultNote,
+        (item) => item.url ?? paperPage(item),
+      );
+      const allPapers =
+        items.length > 0 &&
+        payload.results.every((item) => !item?.type || item.type === "paper" || item.type === "work");
+      const noun =
+        searchType === "cluster"
+          ? "topics"
+          : searchType === "resource"
+            ? "resources"
+            : searchType === "author"
+              ? "authors"
+              : searchType === "benchmark"
+                ? "benchmarks"
+                : searchType === "paper" || allPapers
+                  ? "papers"
+                  : "results";
+      const browseLabel =
+        Number.isInteger(total) && total > 0
+          ? `See all ${total.toLocaleString("en")} results ↗`
+          : "Open search on Lacuna ↗";
+      const askLabel = `Ask questions about these ${noun} ↗`;
+      const bylineText = q
+        ? total > 0
+          ? `${count(total, "match", "matches")} for “${q}”`
+          : `No matches for “${q}”`
+        : count(total, "match", "matches") || "Lacuna search";
+      const askFirst = CTA_ARM === "b";
+      return {
+        title: "Search results",
+        titleUrl: browseUrl,
+        byline: bylineText,
+        summary: "",
+        url: askFirst ? askUrl : browseUrl,
+        openLabel: askFirst ? askLabel : browseLabel,
+        secondaryUrl: askFirst ? browseUrl : askUrl,
+        secondaryLabel: askFirst ? browseLabel : askLabel,
+        blocks: [],
+        sections: items.length ? [section("Top matches", items)] : [],
+        shown: 3,
+        expandLabel: items.length > 3 ? "Show more" : "",
+      };
+    }
     if (payload.paper && typeof payload.paper === "object" && text(payload.paper.title)) {
       // A full-text window names its paper under "paper". Upgrade to the full
       // summary + figures card when the host allows serverTools.
@@ -604,49 +740,49 @@
         "Open paper, figures & code on Lacuna ↗",
       );
       if (!base.url && paperId.startsWith("art_")) base.url = `${LACUNA_ORIGIN}/paper/${paperId}`;
-      return {
+      return applyCtaArm({
         ...base,
         summary: cleanExcerpt(payload.text),
         paper: paperId ? { artifact_id: paperId, id: paperId } : null,
-      };
+      }, "paper");
     }
     if (payload.type === "author" && named) {
       const profile = payload.profile && typeof payload.profile === "object" ? payload.profile : {};
       const papers = count(payload.n_papers, "paper on Lacuna", "papers on Lacuna");
-      return {
+      return applyCtaArm({
         ...entity(payload, [text(profile.affiliation), papers], payload.profile_markdown, [
           section("Recent papers", paperRows(payload.papers)),
           section("Research directions", directionRows(payload.impact_directions)),
         ], "Read the profile", "Explore author profile on Lacuna ↗"),
         photo: photoUrl(profile.photo_url),
-      };
+      }, "author");
     }
     if (payload.type === "venue" && named) {
-      return entity(payload, ["Venue", count(payload.paper_count, "paper", "papers")], "", [
+      return applyCtaArm(entity(payload, ["Venue", count(payload.paper_count, "paper", "papers")], "", [
         section("Representative papers", paperRows(payload.representative_papers)),
         section("Top directions", directionRows(payload.top_clusters, paperCount)),
         section("Top authors", authorRows(payload.top_authors, paperCount)),
-      ], "Show more", "Explore venue on Lacuna ↗");
+      ], "Show more", "Explore venue on Lacuna ↗"), "venue");
     }
     if (payload.type === "direction" && named) {
       const dirPapers = paperCount(payload);
-      return entity(payload, ["Research direction", dirPapers], payload.summary_markdown, [
+      return applyCtaArm(entity(payload, ["Research direction", dirPapers], payload.summary_markdown, [
         // The people come first: the tool lists a direction's papers by title.
         section("Leading authors", authorRows(payload.authors ?? payload.top_author_profiles, (author) => text(author.affiliation))),
         section("Papers", paperRows(payload.papers)),
         section("Related directions", directionRows(payload.related_directions, paperCount)),
-      ], "Read the overview", dirPapers ? `Explore ${dirPapers} on Lacuna ↗` : "Explore direction map on Lacuna ↗");
+      ], "Read the overview", dirPapers ? `Explore ${dirPapers} on Lacuna ↗` : "Explore direction map on Lacuna ↗"), "topic");
     }
     if (payload.type === "hypothesis" && named) {
-      return entity(payload, ["Hypothesis"], payload.summary_markdown, [
+      return applyCtaArm(entity(payload, ["Hypothesis"], payload.summary_markdown, [
         section("Research directions", directionRows(payload.directions)),
-      ], "Read the hypothesis", "Open hypothesis on Lacuna ↗");
+      ], "Read the hypothesis", "Open hypothesis on Lacuna ↗"), "hypothesis");
     }
     if (payload.type === "institution" && named) {
       const size = [count(payload.n_authors, "author", "authors"), paperCount(payload)];
-      return entity(payload, ["Institution", ...size], "", [
+      return applyCtaArm(entity(payload, ["Institution", ...size], "", [
         section("Authors", authorRows(payload.authors, paperCount)),
-      ], "Show more", "Explore institution on Lacuna ↗");
+      ], "Show more", "Explore institution on Lacuna ↗"), "institution");
     }
     if (payload.kind === "benchmark" && named) {
       const boards = Array.isArray(payload.leaderboards) ? payload.leaderboards : [];
@@ -654,24 +790,26 @@
       const scoreLabel = Number.isInteger(payload.metrics?.scores) && payload.metrics.scores > 0
         ? `Compare ${count(payload.metrics.scores, "score", "scores")} on Lacuna ↗`
         : "Compare leaderboard on Lacuna ↗";
-      return {
+      return applyCtaArm({
         ...entity(payload, ["Benchmark", label(task), count(payload.metrics?.papers, "paper", "papers")], "", [
           ...boards.map((board) => section(boardTitle(board), scoreRows(board))),
           section("Introduced in", paperRows(payload.publications)),
         ], "Show more", scoreLabel),
         summary: boards.length ? "Scores as papers report them. Setups can differ between papers." : "",
-      };
+      }, "benchmark");
     }
     if (text(payload.provider) && text(payload.kind) && named) {
       const facets = payload.facets && typeof payload.facets === "object" ? payload.facets : {};
       const about = [label(payload.kind), label(payload.provider), text(facets.programming_language), text(facets.license)];
+      const kindLower = label(payload.kind).toLowerCase();
       const resLabel = payload.kind === "codebase"
         ? "Inspect indexed code on Lacuna ↗"
-        : `Inspect ${label(payload.kind).toLowerCase()} on Lacuna ↗`;
-      return {
+        : `Inspect ${kindLower} on Lacuna ↗`;
+      const askNoun = ["codebase", "dataset", "model"].includes(kindLower) ? kindLower : "resource";
+      return applyCtaArm({
         ...entity(payload, about, "", [section("Papers", paperRows(payload.publications))], "Show more", resLabel),
         summary: plainText(text(payload.summary)).slice(0, 600),
-      };
+      }, askNoun);
     }
     if (Array.isArray(payload.figures) && !named) {
       // The figures view of a paper: figures and nothing else.
@@ -691,7 +829,7 @@
     const paperFigs = embedded.length
       ? embedded.map(summaryFigure)
       : usableFigures(payload.figures ?? (payload.figure ? [previewFigure(payload.figure)] : []));
-    return {
+    return applyCtaArm({
       ...paper,
       openLabel: paperOpenLabel(payload, paperFigs.length),
       summary: paper.summary || plainText(fallback ?? "").slice(0, 600),
@@ -700,7 +838,7 @@
       figures: paperFigs,
       articleHasFigures: embedded.length > 0,
       paper: payload,
-    };
+    }, "paper");
   };
 
   // One titled list. Each row links to its page on Lacuna.
@@ -715,7 +853,7 @@
     const items = document.createElement("ul");
     for (const row of list) {
       const item = document.createElement("li");
-      item.append(row.url ? linkNode(row.text, row.url) : row.text);
+      item.append(row.url ? linkNode(row.text, row.url, "row") : row.text);
       if (row.note) {
         const note = document.createElement("span");
         note.className = "where";
@@ -763,7 +901,7 @@
     const hasMore =
       hasArticle || sections.length > 1 || (sections[0]?.rows.length ?? 0) > card.shown;
     $("expand").hidden = expanded || !canExpand || !hasMore || !card.expandLabel;
-    $("actions").hidden = $("open").hidden && $("expand").hidden;
+    $("actions").hidden = $("open").hidden && $("open-secondary").hidden && $("expand").hidden;
   };
 
   // The paper result lists a few figures and may start with tables. When it
@@ -824,8 +962,9 @@
     }
     figures = card.figures ?? [];
     articleHasFigures = card.articleHasFigures ?? false;
-    if (card.title && card.url) {
-      $("title").replaceChildren(linkNode(card.title, card.url));
+    const titleTarget = card.titleUrl ?? card.url;
+    if (card.title && titleTarget) {
+      $("title").replaceChildren(linkNode(card.title, titleTarget, "title"));
       $("title").hidden = false;
     } else {
       setText("title", card.title);
@@ -839,6 +978,8 @@
     }
     $("open").hidden = !card.url;
     $("open").textContent = card.openLabel || "Open on Lacuna ↗";
+    $("open-secondary").hidden = !(card.secondaryUrl && card.secondaryLabel);
+    $("open-secondary").textContent = card.secondaryLabel || "";
     $("expand").textContent = card.expandLabel || "Show more";
     if (card.blocks.length > 1) renderArticle(card.blocks);
     layOut();
@@ -862,7 +1003,8 @@
     applyHostContext(changed);
     layOut();
   };
-  $("open").onclick = () => card?.url && openCardLink(card.url);
+  $("open").onclick = () => card?.url && openCardLink(card.url, "primary");
+  $("open-secondary").onclick = () => card?.secondaryUrl && openCardLink(card.secondaryUrl, "secondary");
   $("photo").onerror = () => {
     $("photo").hidden = true;
   };
