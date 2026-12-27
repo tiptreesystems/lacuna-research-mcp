@@ -428,8 +428,8 @@ async def test_get_resource_resolves_external_slug_and_url(monkeypatch, raw_inpu
     async def api_payload(path, *, params=None):
         calls.append((path, params))
         if path == "/api/v1/resources/resolve":
-            assert params == {"ref": expected_ref}
-            return {"id": "art_resolved", "title": "resolved-resource"}
+            assert params == {"ref": expected_ref, "id_only": "true"}
+            return {"id": "art_resolved", "resource_id": "art_resolved"}
         assert path == "/api/v1/resources/art_resolved/context"
         return {"id": "art_resolved", "title": "resolved-resource"}
 
@@ -437,6 +437,27 @@ async def test_get_resource_resolves_external_slug_and_url(monkeypatch, raw_inpu
     result = await tools.get_resource(raw_input)
     assert result["resource_id"] == "art_resolved"
     assert len(calls) == 2
+
+
+async def test_get_resource_full_view_resolves_without_id_only(monkeypatch):
+    calls = []
+
+    async def api_payload(path, *, params=None):
+        calls.append((path, params))
+        assert path == "/api/v1/resources/resolve"
+        assert params == {"ref": "nvidia/OpenMathReasoning"}
+        return {
+            "id": "art_resolved",
+            "title": "nvidia/OpenMathReasoning",
+            "content_text": "x" * 200,
+        }
+
+    monkeypatch.setattr(tools, "api_payload", api_payload)
+    result = await tools.get_resource("nvidia/OpenMathReasoning", view="full", max_chars=80)
+    assert result["resource_id"] == "art_resolved"
+    assert len(result["content_text"]) == 80
+    assert result["truncated"] is True
+    assert len(calls) == 1
 
 
 async def test_get_resource_external_ref_falls_back_to_resource_search(monkeypatch):
