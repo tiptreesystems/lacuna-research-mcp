@@ -79,9 +79,12 @@ def test_search_sort_normalization_and_invalid_values() -> None:
     assert tools._normalize_sort("relevance") == "relevance"
     assert tools._normalize_sort("Year_Desc") == "year_desc"
     assert tools._normalize_sort("year_asc") == "year_asc"
+    assert tools._normalize_sort("date") == "year_desc"
+    assert tools._normalize_sort("newest") == "year_desc"
+    assert tools._normalize_sort("oldest") == "year_asc"
 
-    with pytest.raises(ValueError, match="Invalid sort 'date'"):
-        tools._normalize_sort("date")
+    with pytest.raises(ValueError, match="Invalid sort 'bogus'"):
+        tools._normalize_sort("bogus")
 
 
 @pytest.mark.parametrize("sort", ["year_desc", "year_asc"])
@@ -112,8 +115,8 @@ def test_search_fields_normalization_and_invalid_values() -> None:
     # search_type "all" spans every type, so all fields are accepted.
     assert tools._normalize_fields("name,top_names,venue", "all") == "name,top_names,venue"
 
-    with pytest.raises(ValueError, match="unknown search field"):
-        tools._normalize_fields("titel^2", "paper")
+    # Unknown field names fall back cleanly to default fields (None).
+    assert tools._normalize_fields("titel^2", "paper") is None
     with pytest.raises(ValueError, match="weight must be a finite positive number"):
         tools._normalize_fields("title^0", "paper")
     with pytest.raises(ValueError, match="weight must be a finite positive number"):
@@ -126,16 +129,12 @@ def test_search_fields_normalization_and_invalid_values() -> None:
         tools._normalize_fields("title^101", "paper")
 
 
-def test_search_fields_reject_type_incompatible_field() -> None:
-    # 'name' exists only on author/institution/venue documents, not papers.
-    with pytest.raises(ValueError, match="does not exist on search_type 'paper'"):
-        tools._normalize_fields("name", "paper")
-    # 'abstract' exists only on papers, not authors.
-    with pytest.raises(ValueError, match="does not exist on search_type 'author'"):
-        tools._normalize_fields("name,abstract", "author")
-    # A mixed list is rejected on the first incompatible field.
-    with pytest.raises(ValueError, match="does not exist on search_type 'paper'"):
-        tools._normalize_fields("title,name", "paper")
+def test_search_fields_tolerate_cross_type_aliases() -> None:
+    # 'name' aliases to 'title' on paper documents; 'top_names' is dropped.
+    assert tools._normalize_fields("name", "paper") == "title"
+    assert tools._normalize_fields("top_names^3,name", "paper") == "title"
+    assert tools._normalize_fields("name,abstract", "author") == "name"
+    assert tools._normalize_fields("title,name", "paper") == "title"
 
     assert tools._normalize_fields("name", "author") == "name"
     assert tools._normalize_fields("top_names", "cluster") == "top_names"
@@ -161,7 +160,7 @@ async def test_search_rejects_semantic_fields_before_api_call(
         )
 
 
-async def test_search_rejects_invalid_fields_before_api_call(
+async def test_search_rejects_invalid_field_weights_before_api_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def fail_api_payload(
@@ -171,12 +170,8 @@ async def test_search_rejects_invalid_fields_before_api_call(
 
     monkeypatch.setattr(tools, "api_payload", fail_api_payload)
 
-    with pytest.raises(ValueError, match="unknown search field"):
-        await tools.search_lacuna("graph retrieval", search_type="paper", fields="titel^2")
-
-    # 'name' is absent from paper documents; rejected via the normalized type.
-    with pytest.raises(ValueError, match="does not exist on search_type 'paper'"):
-        await tools.search_lacuna("graph retrieval", search_type="papers", fields="name")
+    with pytest.raises(ValueError, match="weight must be a finite positive number"):
+        await tools.search_lacuna("graph retrieval", search_type="paper", fields="title^0")
 
 
 async def test_search_passes_normalized_fields(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -518,7 +513,7 @@ async def test_author_context_full_passes_through_server_bounded_payload(
         path: str, *, params: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         assert path == "/api/v1/context/author/aut_1"
-        assert params == {"include_neighbors": False}
+        assert params == {"view": "complete", "include_neighbors": False}
         return {
             "author": {
                 "papers": list(range(3)),
@@ -553,7 +548,14 @@ async def test_author_context_compact_skips_local_truncation(
 
     payload = await tools.get_author_context("aut_1")
 
-    assert captured == [{"include_neighbors": False, "view": "compact"}]
+    assert captured == [
+        {
+            "view": "compact",
+            "include_neighbors": False,
+            "papers_limit": 10,
+            "directions_limit": 8,
+        }
+    ]
     # MCP-side truncation is skipped in compact mode, so papers are untouched and
     # the verbose truncation metadata is not added.
     assert payload["papers"] == [0, 1, 2]
@@ -580,9 +582,15 @@ async def test_author_context_forwards_include_neighbors(
 
     await tools.get_author_context("aut_1", view=view, include_neighbors=True)
 
-    expected_params: dict[str, Any] = {"include_neighbors": True}
     if view == "context":
-        expected_params["view"] = "compact"
+        expected_params: dict[str, Any] = {
+            "view": "compact",
+            "include_neighbors": True,
+            "papers_limit": 10,
+            "directions_limit": 8,
+        }
+    else:
+        expected_params = {"view": "complete", "include_neighbors": True}
     assert captured == [expected_params]
 
 
@@ -715,7 +723,13 @@ async def test_benchmark_tools_and_search_type(monkeypatch: pytest.MonkeyPatch) 
     assert res_list["items"][0]["slug"] == "smellnet"
     assert calls[0] == (
         "/api/v1/benchmarks",
-        {"q": "SmellNet classification", "sort": "trending", "limit": 10, "offset": 0},
+        {
+            "q": "SmellNet classification",
+            "sort": "trending",
+            "limit": 10,
+            "offset": 0,
+            "view": "compact",
+        },
     )
 
     res_det = await tools.get_benchmark_results(
@@ -725,7 +739,7 @@ async def test_benchmark_tools_and_search_type(monkeypatch: pytest.MonkeyPatch) 
         role="proposed",
         limit=20,
     )
-    assert res_det["benchmark"]["slug"] == "smellnet"
+    assert res_det["kind"] == "benchmark"
     assert calls[1] == (
         "/api/v1/benchmarks/smellnet",
         {
@@ -735,6 +749,10 @@ async def test_benchmark_tools_and_search_type(monkeypatch: pytest.MonkeyPatch) 
             "sort": "score",
             "limit": 20,
             "offset": 0,
+            "view": "compact",
+            "include_quotes": False,
+            "points_limit": 20,
+            "points_offset": 0,
         },
     )
 
@@ -967,7 +985,16 @@ async def test_paper_benchmarks_and_benchmark_aliases_and_query(
     assert seen == [
         (
             "/api/v1/benchmarks/uea",
-            {"sort": "score", "limit": 10, "offset": 0, "q": "MiniRocket"},
+            {
+                "sort": "score",
+                "limit": 10,
+                "offset": 0,
+                "view": "compact",
+                "include_quotes": False,
+                "points_limit": 10,
+                "points_offset": 0,
+                "q": "MiniRocket",
+            },
         ),
         ("/api/v1/papers/art_abc123/benchmarks", None),
         ("/api/v1/works/wrk_xyz789/benchmarks", None),
@@ -1014,6 +1041,7 @@ async def test_conference_schedule_and_program_tools(
             "/api/v1/venues/NeurIPS/2026/schedule",
             {
                 "include_papers": True,
+                "view": "search",
                 "limit": 50,
                 "offset": 100,
                 "q": "diffusion",

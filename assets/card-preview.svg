@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 420" width="1080" height="420" role="img" aria-label="Lacuna MCP Apps interactive card preview showing a paper card and a GSM8K benchmark leaderboard card">
+  <defs>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#0c1416" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <rect width="1080" height="420" rx="16" fill="#f5f4ed"/>
+  <rect x="0.5" y="0.5" width="1079" height="419" rx="15.5" fill="none" stroke="#d8d6cc"/>
+
+  <!-- Left card: Paper card (FlashAttention) -->
+  <g transform="translate(24,24)" filter="url(#shadow)">
+    <rect width="504" height="372" rx="14" fill="#ffffff" stroke="#e2e0d8"/>
+
+    <!-- Source header with Lacuna mark -->
+    <g transform="translate(20,18)">
+      <svg width="16" height="16" viewBox="68 42 370 440">
+        <polygon fill="#82a7a9" points="88,112 88,352 208,292 208,52"/>
+        <polygon fill="#47696b" points="158,152 158,392 278,332 278,92"/>
+        <polygon fill="#1a1a1a" points="298,232 298,472 418,412 418,172"/>
+      </svg>
+      <text x="24" y="13" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#52524e">Lacuna Research · get_paper</text>
+    </g>
+
+    <g font-family="system-ui, -apple-system, sans-serif">
+      <text x="20" y="64" font-size="16" font-weight="700" fill="#141413">FlashAttention: Fast and Memory-Efficient</text>
+      <text x="20" y="86" font-size="16" font-weight="700" fill="#141413">Exact Attention with IO-Awareness</text>
+      <text x="20" y="110" font-size="13" fill="#52524e">Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra, Christopher Ré · NeurIPS 2022</text>
+
+      <text x="20" y="138" font-size="13" fill="#2c2c2a">IO-aware exact attention algorithm that uses tiling to reduce GPU HBM</text>
+      <text x="20" y="157" font-size="13" fill="#2c2c2a">reads and writes, accelerating GPT-2 and long-context training without</text>
+      <text x="20" y="176" font-size="13" fill="#2c2c2a">approximation while solving Path-X (16K sequence length, 61.4% accuracy).</text>
+
+      <!-- Linked resources & benchmarks list -->
+      <rect x="20" y="196" width="464" height="106" rx="10" fill="#faf9f5" stroke="#e6e4dc"/>
+      <text x="34" y="218" font-size="11.5" font-weight="600" fill="#52524e">LINKED RESOURCES &amp; BENCHMARKS</text>
+      <text x="34" y="241" font-size="13" font-weight="600" fill="#141413">GitHub: Dao-AILab/flash-attention</text>
+      <text x="358" y="241" font-size="12" fill="#47696b">official_code_for</text>
+      <text x="34" y="264" font-size="13" fill="#141413">Path-X · Accuracy: 61.4</text>
+      <text x="358" y="264" font-size="12" fill="#6b6a64">corpus best</text>
+      <text x="34" y="287" font-size="13" fill="#141413">MLPerf 1.1 · BERT-large: 17.4 ± 1.4 min</text>
+      <text x="358" y="287" font-size="12" fill="#6b6a64">source quote</text>
+
+      <!-- Action buttons matching card.html -->
+      <rect x="20" y="318" width="136" height="36" rx="8" fill="#141413"/>
+      <text x="88" y="341" text-anchor="middle" font-size="13" font-weight="600" fill="#ffffff">Open on Lacuna</text>
+      <rect x="166" y="318" width="144" height="36" rx="8" fill="#ffffff" stroke="#c8c6be"/>
+      <text x="238" y="341" text-anchor="middle" font-size="13" font-weight="500" fill="#141413">Read the summary</text>
+    </g>
+  </g>
+
+  <!-- Right card: Benchmark leaderboard card (GSM8K) -->
+  <g transform="translate(552,24)" filter="url(#shadow)">
+    <rect width="504" height="372" rx="14" fill="#ffffff" stroke="#e2e0d8"/>
+
+    <g transform="translate(20,18)">
+      <svg width="16" height="16" viewBox="68 42 370 440">
+        <polygon fill="#82a7a9" points="88,112 88,352 208,292 208,52"/>
+        <polygon fill="#47696b" points="158,152 158,392 278,332 278,92"/>
+        <polygon fill="#1a1a1a" points="298,232 298,472 418,412 418,172"/>
+      </svg>
+      <text x="24" y="13" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#52524e">Lacuna Research · get_resource</text>
+    </g>
+
+    <g font-family="system-ui, -apple-system, sans-serif">
+      <text x="20" y="64" font-size="18" font-weight="700" fill="#141413">GSM8K</text>
+      <text x="20" y="88" font-size="13" fill="#52524e">Mathematical Reasoning · Language · 1,340 papers · 2,990 scores</text>
+      <text x="20" y="112" font-size="12.5" fill="#47696b">Filter: Top-1 Accuracy · test · &lt;= 8B params · no tool-assisted runs</text>
+
+      <!-- Leaderboard rows -->
+      <rect x="20" y="128" width="464" height="174" rx="10" fill="#faf9f5" stroke="#e6e4dc"/>
+      <text x="34" y="150" font-size="11.5" font-weight="600" fill="#52524e">METHOD</text>
+      <text x="358" y="150" font-size="11.5" font-weight="600" fill="#52524e">PARAMS</text>
+      <text x="468" y="150" text-anchor="end" font-size="11.5" font-weight="600" fill="#52524e">SCORE</text>
+      <line x1="34" y1="158" x2="470" y2="158" stroke="#e6e4dc"/>
+
+      <text x="34" y="182" font-size="13" font-weight="600" fill="#141413">THINKFUSE (Qwen3-4B × Ministral-3B-R)</text>
+      <text x="358" y="182" font-size="12.5" fill="#52524e">4.0B</text>
+      <text x="468" y="182" text-anchor="end" font-size="13" font-weight="700" fill="#0f766e">96.9</text>
+      <text x="34" y="198" font-size="11.5" fill="#6b6a64">2026 · official code: js-lee-ai/thinkfuse</text>
+
+      <line x1="34" y1="208" x2="470" y2="208" stroke="#eceae2"/>
+      <text x="34" y="230" font-size="13" font-weight="600" fill="#141413">D-ARL (Qwen3-4B)</text>
+      <text x="358" y="230" font-size="12.5" fill="#52524e">4.0B</text>
+      <text x="468" y="230" text-anchor="end" font-size="13" font-weight="700" fill="#0f766e">94.0</text>
+      <text x="34" y="246" font-size="11.5" fill="#6b6a64">2026 · Distribution-Matched Asynchronous RL</text>
+
+      <line x1="34" y1="256" x2="470" y2="256" stroke="#eceae2"/>
+      <text x="34" y="278" font-size="13" font-weight="600" fill="#141413">SAMEPATH XV (Qwen3.5-4B)</text>
+      <text x="358" y="278" font-size="12.5" fill="#52524e">4.0B</text>
+      <text x="468" y="278" text-anchor="end" font-size="13" font-weight="700" fill="#0f766e">93.5</text>
+      <text x="34" y="294" font-size="11.5" fill="#6b6a64">2026 · Deterministic LLM Inference</text>
+
+      <rect x="20" y="318" width="136" height="36" rx="8" fill="#141413"/>
+      <text x="88" y="341" text-anchor="middle" font-size="13" font-weight="600" fill="#ffffff">Open on Lacuna</text>
+      <rect x="166" y="318" width="134" height="36" rx="8" fill="#ffffff" stroke="#c8c6be"/>
+      <text x="233" y="341" text-anchor="middle" font-size="13" font-weight="500" fill="#141413">Show all scores</text>
+    </g>
+  </g>
+</svg>

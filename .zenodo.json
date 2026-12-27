@@ -1,14 +1,28 @@
 {
   "title": "Lacuna Research MCP",
   "upload_type": "software",
-  "description": "<p>MCP server for <a href=\"https://lacuna.tiptreesystems.com\">Lacuna</a>, a research map for machine learning: search directions, papers, authors, venues, and AI-generated research proposals.</p>",
+  "description": "<p>MCP server and CLI for <a href=\"https://lacuna.tiptreesystems.com\">Lacuna</a>: search 2.3M ML and AI papers (arXiv, OpenReview), benchmark leaderboards, linked GitHub code and Hugging Face datasets and models, research directions, authors, and conference schedules.</p>",
   "creators": [
     {
       "name": "Tiptree Advanced Systems Corporation"
     }
   ],
   "license": "MIT",
-  "keywords": ["mcp", "model-context-protocol", "research", "machine-learning", "literature-search", "lacuna"],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "research",
+    "machine-learning",
+    "literature-search",
+    "lacuna",
+    "arxiv",
+    "openreview",
+    "benchmarks",
+    "huggingface",
+    "claude-code",
+    "cursor",
+    "agent-skills"
+  ],
   "related_identifiers": [
     {
       "identifier": "https://lacuna.tiptreesystems.com",

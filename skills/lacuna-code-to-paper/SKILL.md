@@ -5,7 +5,10 @@ description: Trace an ML code repository, dataset, or model to its linked resear
 
 # Trace code to papers
 
-If Lacuna tools are unavailable, point to the
+Use the Lacuna Research MCP tools if connected; otherwise run the
+`lacuna-research-mcp` CLI (`uvx lacuna-research-mcp <command> --json`, run
+`lacuna-research-mcp --help` for subcommands). Only if neither is available,
+point to the
 [setup instructions](https://github.com/tiptreesystems/lacuna-research-mcp#install)
 and stop the Lacuna lookup.
 
@@ -20,10 +23,11 @@ and stop the Lacuna lookup.
    `resource_kind`, keeping `search_type="resource"` and the same identity checks.
    If no match is established or several remain plausible, show the candidates
    and stop before attributing papers.
-3. Use `get_resource` to inspect `publications`, relationship labels, `evidence_url`,
-   any recorded `basis`, and the collection timestamp. A README mention is not a
-   recorded `official_code_for` relationship; other labels may describe different
-   connections.
+3. Use `get_resource` (pass `view="full"` when you need `collected_at` or the full
+   `publications` array) to inspect `publications`, relationship labels,
+   `evidence_url`, any recorded `basis`, and the collection timestamp. A README
+   mention is not a recorded `official_code_for` relationship; other labels may
+   describe different connections.
 4. Follow relevant `paper_id` values with `get_paper`. Check original sources before
    making implementation claims, and distinguish the original paper from follow-ups.
 
