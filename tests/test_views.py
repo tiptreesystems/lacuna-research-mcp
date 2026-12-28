@@ -122,6 +122,7 @@ const run = async () => {{
   await new Promise((r) => setTimeout(r, 10));
 
   const upgradedOpenText = byId.get("open").textContent;
+  const upgradedSecondaryText = byId.get("open-secondary").textContent;
   const titleLink = byId.get("title").children[0];
   byId.get("open").onclick();
   titleLink.onclick({{ preventDefault() {{}} }});
@@ -140,12 +141,15 @@ const run = async () => {{
     }},
   }});
   const bmkOpenText = byId.get("open").textContent;
+  const bmkSecondaryText = byId.get("open-secondary").textContent;
   byId.get("open").onclick();
 
   console.log(JSON.stringify({{
     serverCalls,
     upgradedOpenText,
+    upgradedSecondaryText,
     bmkOpenText,
+    bmkSecondaryText,
     opened,
     figClickable: figImg.classList.has("clickable"),
   }}));
@@ -164,14 +168,16 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert out["serverCalls"] == [
         {"name": "get_paper", "arguments": {"artifact_id_or_url": "art_flash"}}
     ]
-    assert out["upgradedOpenText"] == "Explore 13 figures & 2 repos on Lacuna ↗"
-    assert out["bmkOpenText"] == "Compare 2,990 scores on Lacuna ↗"
+    assert out["upgradedOpenText"] == "Ask questions about this paper ↗"
+    assert out["upgradedSecondaryText"] == "Explore 13 figures & 2 repos on Lacuna ↗"
+    assert out["bmkOpenText"] == "Ask questions about this benchmark ↗"
+    assert out["bmkSecondaryText"] == "Compare 2,990 scores on Lacuna ↗"
     assert out["figClickable"] is True
     assert out["opened"] == [
+        "https://lacuna.tiptreesystems.com/work/flashattention?ask=1&utm_source=mcp_card&utm_medium=mcp_card",
         "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
         "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
-        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
-        "https://lacuna.tiptreesystems.com/benchmark/gsm8k?utm_source=claude&utm_medium=mcp_card",
+        "https://lacuna.tiptreesystems.com/benchmark/gsm8k?utm_source=claude&utm_medium=mcp_card&ask=1",
     ]
 
 
@@ -368,6 +374,23 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert "utm_term=sc1_b_cb1_b_primary" in out_b["opened"][4]
     assert "ask=1" not in out_b["opened"][5]
     assert "utm_term=sc1_b_cb1_b_secondary" in out_b["opened"][5]
+
+    # Default (no __LACUNA_CARD_CONFIG, e.g. PyPI / Cursor) defaults to winning Arm B
+    out_default = run_with_config(None)
+    assert out_default["searchPrimary"] == "Ask questions about these papers ↗"
+    assert out_default["paperPrimary"] == "Ask questions about this paper ↗"
+    assert out_default["paperSecondary"] == "Explore 4 figures on Lacuna ↗"
+    assert out_default["paperSecondaryHidden"] is False
+    assert "ask=1" in out_default["opened"][0]
+    assert "ask=1" in out_default["opened"][4]
+    assert "ask=1" not in out_default["opened"][5]
+
+    # Hosted ChatGPT card config tags utm_source=chatgpt&utm_medium=mcp_card with ask=1
+    out_chatgpt = run_with_config(json.dumps({"source": "chatgpt", "cb": "b"}))
+    assert out_chatgpt["paperPrimary"] == "Ask questions about this paper ↗"
+    assert "utm_source=chatgpt" in out_chatgpt["opened"][3]
+    assert "utm_medium=mcp_card" in out_chatgpt["opened"][3]
+    assert "ask=1" in out_chatgpt["opened"][3]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
