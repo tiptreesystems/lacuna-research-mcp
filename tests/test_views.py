@@ -345,7 +345,9 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
 
     # Arm A (browse-first, legacy cq=a)
     out_a = run_with_config(
-        json.dumps({"source": "claude", "cb": "a", "cq": "a", "campaign": "si1_c", "term": "sc1_b_cb1_a"})
+        json.dumps(
+            {"source": "claude", "cb": "a", "cq": "a", "campaign": "si1_c", "term": "sc1_b_cb1_a"}
+        )
     )
     assert out_a["searchTitle"] == "Search results"
     assert out_a["searchByline"] == "291 matches for “reward hacking verifiable rewards”"
@@ -368,7 +370,9 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
 
     # Arm B (ask-first, legacy cq=a)
     out_b = run_with_config(
-        json.dumps({"source": "claude", "cb": "b", "cq": "a", "campaign": "si1_c", "term": "sc1_b_cb1_b"})
+        json.dumps(
+            {"source": "claude", "cb": "b", "cq": "a", "campaign": "si1_c", "term": "sc1_b_cb1_b"}
+        )
     )
     assert out_b["searchTitle"] == "Search results"
     assert out_b["searchPrimary"] == "Ask questions about these papers ↗"
