@@ -168,17 +168,28 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert out["serverCalls"] == [
         {"name": "get_paper", "arguments": {"artifact_id_or_url": "art_flash"}}
     ]
-    assert out["upgradedOpenText"] == "Ask questions about this paper ↗"
-    assert out["upgradedSecondaryText"] == "Explore 13 figures & 2 repos on Lacuna ↗"
-    assert out["bmkOpenText"] == "Ask questions about this benchmark ↗"
-    assert out["bmkSecondaryText"] == "Compare 2,990 scores on Lacuna ↗"
+    assert out["upgradedOpenText"] == "Compare benchmark results ↗"
+    assert out["upgradedSecondaryText"] == "Check the code implementation ↗"
+    assert out["bmkOpenText"] == "Compare top open models ↗"
+    assert out["bmkSecondaryText"] == "Check evaluation caveats ↗"
     assert out["figClickable"] is True
-    assert out["opened"] == [
-        "https://lacuna.tiptreesystems.com/work/flashattention?ask=1&utm_source=mcp_card&utm_medium=mcp_card",
-        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
-        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card",
-        "https://lacuna.tiptreesystems.com/benchmark/gsm8k?utm_source=claude&utm_medium=mcp_card&ask=1",
-    ]
+    assert out["opened"][0].startswith(
+        "https://lacuna.tiptreesystems.com/work/flashattention?ask=1&"
+    )
+    assert "starter=results" in out["opened"][0]
+    assert "ask_q=" in out["opened"][0]
+    assert "utm_source=mcp_card&utm_medium=mcp_card" in out["opened"][0]
+    assert out["opened"][1] == (
+        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card"
+    )
+    assert out["opened"][2] == (
+        "https://lacuna.tiptreesystems.com/work/flashattention?utm_source=mcp_card&utm_medium=mcp_card"
+    )
+    assert out["opened"][3].startswith(
+        "https://lacuna.tiptreesystems.com/benchmark/gsm8k?utm_source=claude&utm_medium=mcp_card&ask=1&"
+    )
+    assert "starter=open_weights" in out["opened"][3]
+    assert "ask_q=" in out["opened"][3]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -332,9 +343,11 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
         )
         return json.loads(proc.stdout.strip())
 
-    # Arm A (browse-first)
+    # Arm A (browse-first, legacy cq=a)
     out_a = run_with_config(
-        json.dumps({"source": "claude", "cb": "a", "campaign": "si1_c", "term": "sc1_b_cb1_a"})
+        json.dumps(
+            {"source": "claude", "cb": "a", "cq": "a", "campaign": "si1_c", "term": "sc1_b_cb1_a"}
+        )
     )
     assert out_a["searchTitle"] == "Search results"
     assert out_a["searchByline"] == "291 matches for “reward hacking verifiable rewards”"
@@ -355,9 +368,11 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert "utm_term=sc1_b_cb1_a_row" in out_a["opened"][2]
     assert "view=artifacts" in out_a["opened"][3]
 
-    # Arm B (ask-first)
+    # Arm B (ask-first, legacy cq=a)
     out_b = run_with_config(
-        json.dumps({"source": "claude", "cb": "b", "campaign": "si1_c", "term": "sc1_b_cb1_b"})
+        json.dumps(
+            {"source": "claude", "cb": "b", "cq": "a", "campaign": "si1_c", "term": "sc1_b_cb1_b"}
+        )
     )
     assert out_b["searchTitle"] == "Search results"
     assert out_b["searchPrimary"] == "Ask questions about these papers ↗"
@@ -375,19 +390,21 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert "ask=1" not in out_b["opened"][5]
     assert "utm_term=sc1_b_cb1_b_secondary" in out_b["opened"][5]
 
-    # Default (no __LACUNA_CARD_CONFIG, e.g. PyPI / Cursor) defaults to winning Arm B
+    # Default (no __LACUNA_CARD_CONFIG, e.g. PyPI / Cursor) defaults to winning cb=b + cq=b
     out_default = run_with_config(None)
     assert out_default["searchPrimary"] == "Ask questions about these papers ↗"
-    assert out_default["paperPrimary"] == "Ask questions about this paper ↗"
-    assert out_default["paperSecondary"] == "Explore 4 figures on Lacuna ↗"
+    assert out_default["paperPrimary"] == "Walk through the method ↗"
+    assert out_default["paperSecondary"] == "Check the ablations ↗"
     assert out_default["paperSecondaryHidden"] is False
     assert "ask=1" in out_default["opened"][0]
     assert "ask=1" in out_default["opened"][4]
-    assert "ask=1" not in out_default["opened"][5]
+    assert "starter=method" in out_default["opened"][4]
+    assert "ask=1" in out_default["opened"][5]
+    assert "starter=ablations" in out_default["opened"][5]
 
-    # Hosted ChatGPT card config tags utm_source=chatgpt&utm_medium=mcp_card with ask=1
+    # Hosted ChatGPT card config tags utm_source=chatgpt&utm_medium=mcp_card with ask=1 + cq=b
     out_chatgpt = run_with_config(json.dumps({"source": "chatgpt", "cb": "b"}))
-    assert out_chatgpt["paperPrimary"] == "Ask questions about this paper ↗"
+    assert out_chatgpt["paperPrimary"] == "Walk through the method ↗"
     assert "utm_source=chatgpt" in out_chatgpt["opened"][3]
     assert "utm_medium=mcp_card" in out_chatgpt["opened"][3]
     assert "ask=1" in out_chatgpt["opened"][3]
@@ -541,10 +558,10 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert out["tabsHidden"] is False
     assert out["tabLabels"] == ["FlashAttention", "Dao-AILab/flash-attention"]
     assert out["firstActiveTitle"] == "FlashAttention: Fast and Memory-Efficient Exact Attention"
-    assert out["firstPrimary"] == "Ask questions about this paper ↗"
+    assert out["firstPrimary"] == "Walk through the method ↗"
     assert out["firstVisibleCtas"] == ["open", "open-secondary"]
     assert out["secondActiveTitle"] == "Dao-AILab/flash-attention"
-    assert out["secondPrimary"] == "Ask questions about this codebase ↗"
+    assert out["secondPrimary"] == "How to use this codebase ↗"
     assert "ask=1" in out["opened"][0]
     assert out["bmkFallbackTitle"] == "Paper benchmark scores"
     assert out["bmkTabsHidden"] is True
