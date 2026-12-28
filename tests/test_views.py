@@ -741,3 +741,126 @@ run().catch((err) => {{ console.error(err); process.exit(1); }});
     assert "ask=1" in data["opened"][1] and "starter=code" in data["opened"][1]
     assert "q2_code" in data["opened"][1]
     assert "ask=1" in data["opened"][2] and "starter=usage" in data["opened"][2]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_cq2_custom_questions_normalization_and_card_fallback() -> None:
+    from lacuna_research_mcp.tools import _normalize_custom_questions
+
+    normalized = _normalize_custom_questions(
+        [
+            "Trace the varlen & causal kernel | How does the varlen causal kernel skip masked blocks?",
+            "Check varlen causal speedups",
+            "Ignored third question",
+        ]
+    )
+    assert len(normalized) == 2
+    assert normalized[0] == {
+        "label": "Trace the varlen, causal kernel ↗",
+        "question": "How does the varlen causal kernel skip masked blocks?",
+        "starter": "custom_1",
+    }
+    assert normalized[1] == {
+        "label": "Check varlen causal speedups ↗",
+        "question": "Check varlen causal speedups",
+        "starter": "custom_2",
+    }
+    assert "&" not in normalized[0]["label"]
+
+    def run_card(config_json: str, custom_questions: list[dict[str, str]]) -> dict:
+        script = _extract_card_module_script().replace(
+            "/* LACUNA_CARD_CONFIG */",
+            f"globalThis.__LACUNA_CARD_CONFIG = {config_json};",
+            1,
+        )
+        harness = f"""
+const opened = [];
+class El {{
+  constructor(tag) {{
+    this.tag = tag; this.textContent = ""; this.hidden = false; this.href = "";
+    this.src = ""; this.alt = ""; this.className = ""; this.children = [];
+    this.style = {{ setProperty() {{}} }};
+    this.classList = {{ _s: new Set(), add(c){{this._s.add(c);}}, toggle(c,on){{on?this._s.add(c):this._s.delete(c);}}, has(c){{return this._s.has(c);}} }};
+  }}
+  append(...n) {{ this.children.push(...n); }}
+  replaceChildren(...n) {{ this.children = [...n]; }}
+  remove() {{}}
+}}
+const byId = new Map();
+for (const id of [
+  "loading", "deck-tabs", "entity", "photo", "title", "byline", "summary",
+  "figures", "short-list", "actions", "open", "open-secondary", "expand",
+  "article", "more-figures", "full-list",
+]) byId.set(id, new El("div"));
+globalThis.document = {{ body: new El("body"), getElementById(id){{return byId.get(id);}}, createElement(t){{return new El(t);}}, createTextNode(t){{return {{textContent:t}};}} }};
+let appInstance = null;
+globalThis.LacunaCardClient = {{
+  applyDocumentTheme() {{}}, applyHostFonts() {{}}, applyHostStyleVariables() {{}},
+  App: class {{
+    constructor() {{ appInstance = this; }}
+    async connect() {{}}
+    getHostContext() {{ return {{ displayMode: "inline", availableDisplayModes: ["inline"] }}; }}
+    getHostCapabilities() {{ return {{ serverTools: false }}; }}
+    openLink(arg) {{ opened.push(arg.url); }}
+  }},
+}};
+const run = async () => {{
+{script}
+  appInstance.ontoolresult({{
+    structuredContent: {{
+      id: "art_fa2",
+      title: "FlashAttention-2",
+      url: "https://lacuna.tiptreesystems.com/work/flashattention-2",
+      summary_markdown: "Faster attention with better parallelism.",
+      benchmarks: [{{ name: "LRA" }}],
+      implementations: {{ official_code: [{{ url: "https://github.com/Dao-AILab/flash-attention" }}] }},
+      custom_questions: {json.dumps(custom_questions)},
+    }},
+  }});
+  const p1 = byId.get("open").textContent;
+  const p2 = byId.get("open-secondary").textContent;
+  byId.get("open").onclick();
+  byId.get("open-secondary").onclick();
+  console.log(JSON.stringify({{ p1, p2, opened }}));
+}};
+run().catch((err) => {{ console.error(err); process.exit(1); }});
+"""
+        node_bin = shutil.which("node")
+        assert node_bin is not None
+        proc = subprocess.run(  # noqa: S603
+            [node_bin, "--input-type=module", "-e", harness],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return json.loads(proc.stdout)
+
+    # Default (cq2=b) renders both custom chips with q1_custom / q2_custom slots
+    both = run_card(
+        json.dumps({"source": "claude", "cb": "b", "cq": "b", "term": "cb1_b_cq1_b"}),
+        normalized,
+    )
+    assert both["p1"] == "Trace the varlen, causal kernel ↗"
+    assert both["p2"] == "Check varlen causal speedups ↗"
+    assert "starter=custom_1" in both["opened"][0] and "q1_custom" in both["opened"][0]
+    assert "skip+masked+blocks" in both["opened"][0]
+    assert "starter=custom_2" in both["opened"][1] and "q2_custom" in both["opened"][1]
+
+    # Single custom question keeps 1st custom chip and falls back to cq1=b for 2nd chip
+    one = run_card(
+        json.dumps({"source": "claude", "cb": "b", "cq": "b", "term": "cb1_b_cq1_b"}),
+        normalized[:1],
+    )
+    assert one["p1"] == "Trace the varlen, causal kernel ↗"
+    assert one["p2"] == "Compare benchmark results ↗"
+    assert "q1_custom" in one["opened"][0]
+    assert "q2_results" in one["opened"][1]
+
+    # Control cq2=a ignores custom_questions and renders standard cq1=b chips
+    ctrl = run_card(
+        json.dumps({"source": "claude", "cb": "b", "cq": "b", "cq2": "a", "term": "cb1_b_cq1_b"}),
+        normalized,
+    )
+    assert ctrl["p1"] == "Compare benchmark results ↗"
+    assert ctrl["p2"] == "Check the code implementation ↗"
+    assert "q1_results" in ctrl["opened"][0]

@@ -3020,6 +3020,59 @@ CardItems = Annotated[
     ),
 ]
 
+CardQuestions = Annotated[
+    list[Annotated[str, Field(min_length=4, max_length=180)]] | None,
+    Field(
+        default=None,
+        max_length=2,
+        description=(
+            "Optional 1–2 follow-up questions tailored to the user's conversation "
+            "for the primary card's interactive buttons. Pass either a short question "
+            "(<38 chars, e.g. 'Trace the varlen causal kernel') or "
+            "'Short button label | Full question to ask on Lacuna'."
+        ),
+    ),
+]
+
+
+def _normalize_custom_questions(questions: list[str] | None) -> list[dict[str, str]]:
+    if not questions:
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in questions[:2]:
+        if not isinstance(raw, str):
+            continue
+        cleaned = " ".join(raw.split()).strip()
+        if not cleaned:
+            continue
+        if "|" in cleaned:
+            raw_label, raw_question = cleaned.split("|", 1)
+        else:
+            raw_label = raw_question = cleaned
+        label = " ".join(raw_label.split()).rstrip("↗").strip().replace(" & ", ", ")
+        question = " ".join(raw_question.split()).rstrip("↗").strip()
+        if len(label) < 4 or len(question) < 4:
+            continue
+        if len(label) > 34 and label.endswith("?"):
+            label = label[:-1].rstrip()
+        if len(label) > 38:
+            cut = label[:38].rsplit(" ", 1)[0].rstrip(" ,;:-")
+            label = (cut if len(cut) >= 12 else label[:37].rstrip()) + "…"
+        question = question[:200]
+        dedup_key = question.lower()
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        out.append(
+            {
+                "label": f"{label} ↗",
+                "question": question,
+                "starter": f"custom_{len(out) + 1}",
+            }
+        )
+    return out
+
 
 def _strip_url_query_fragment(ref: str) -> str:
     if not is_web_url(ref):
@@ -3179,7 +3232,7 @@ def _format_card_citation_line(item: dict[str, Any]) -> str:
     return f"- [{title}]({url}) — {' · '.join(extras)}"
 
 
-async def show_lacuna_card(items: CardItems) -> Any:
+async def show_lacuna_card(items: CardItems, questions: CardQuestions = None) -> Any:
     """Display one curated interactive Lacuna visual card to the reader.
 
     Data lookup tools (`search_lacuna`, `get_paper`, `get_resource`,
@@ -3218,6 +3271,10 @@ async def show_lacuna_card(items: CardItems) -> Any:
         )
 
     resolved = list(await asyncio.gather(*(_preload_paper_figures(item) for item in resolved)))
+
+    custom_questions = _normalize_custom_questions(questions)
+    if custom_questions:
+        resolved[0] = {**resolved[0], "custom_questions": custom_questions}
 
     structured: dict[str, Any] = (
         resolved[0] if len(resolved) == 1 else {"type": "card_deck", "items": resolved}
