@@ -229,7 +229,7 @@
   /* LACUNA_CARD_CONFIG */
   const CARD_CONFIG = globalThis.__LACUNA_CARD_CONFIG ?? null;
   const CTA_ARM = CARD_CONFIG?.cb === "a" ? "a" : "b";
-  const QUESTION_ARM = CARD_CONFIG?.cq === "b" ? "b" : "a";
+  const QUESTION_ARM = CARD_CONFIG?.cq === "a" ? "a" : "b";
 
   const $ = (id) => document.getElementById(id);
   const LACUNA_ORIGIN = "https://lacuna.tiptreesystems.com";
