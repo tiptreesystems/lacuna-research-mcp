@@ -230,6 +230,7 @@
   const CARD_CONFIG = globalThis.__LACUNA_CARD_CONFIG ?? null;
   const CTA_ARM = CARD_CONFIG?.cb === "a" ? "a" : "b";
   const QUESTION_ARM = CARD_CONFIG?.cq === "a" ? "a" : "b";
+  const CUSTOM_QUESTION_ARM = CARD_CONFIG?.cq2 === "a" ? "a" : "b";
 
   const $ = (id) => document.getElementById(id);
   const LACUNA_ORIGIN = "https://lacuna.tiptreesystems.com";
@@ -643,6 +644,7 @@
       shown: 3,
       expandLabel,
       openLabel,
+      customQuestions: Array.isArray(payload?.custom_questions) ? payload.custom_questions : null,
     };
   };
   const paperResourceCounts = (payload) => {
@@ -815,7 +817,36 @@
   const applyCtaArm = (desc, askNoun, meta = {}) => {
     if (!desc?.url || !askNoun) return desc;
     if (QUESTION_ARM === "b") {
-      const pair = questionPairForEntity(askNoun, meta);
+      const defaultPair = questionPairForEntity(askNoun, meta);
+      const customItems =
+        CUSTOM_QUESTION_ARM === "b" && Array.isArray(desc.customQuestions)
+          ? desc.customQuestions
+              .filter(
+                (item) =>
+                  item &&
+                  typeof item.label === "string" &&
+                  item.label.trim() &&
+                  typeof item.question === "string" &&
+                  item.question.trim(),
+              )
+              .slice(0, 2)
+              .map((item, idx) => ({
+                label: item.label.trim(),
+                question: item.question.trim(),
+                starter: text(item.starter) || `custom_${idx + 1}`,
+                isCustom: true,
+              }))
+          : [];
+      let pair = defaultPair;
+      if (customItems.length >= 2) {
+        pair = [customItems[0], customItems[1]];
+      } else if (customItems.length === 1 && defaultPair) {
+        const second =
+          defaultPair[0].question.toLowerCase() === customItems[0].question.toLowerCase()
+            ? defaultPair[1]
+            : defaultPair[0];
+        pair = [customItems[0], second];
+      }
       if (pair) {
         const [q1, q2] = pair;
         const primaryUrl = withAskQuestion(desc.url, q1.starter, q1.question);
@@ -826,10 +857,10 @@
             titleUrl: desc.titleUrl ?? desc.url,
             url: primaryUrl,
             openLabel: q1.label,
-            primarySlot: `q1_${q1.starter}`,
+            primarySlot: q1.isCustom ? "q1_custom" : `q1_${q1.starter}`,
             secondaryUrl,
             secondaryLabel: q2.label,
-            secondarySlot: `q2_${q2.starter}`,
+            secondarySlot: q2.isCustom ? "q2_custom" : `q2_${q2.starter}`,
           };
         }
       }
