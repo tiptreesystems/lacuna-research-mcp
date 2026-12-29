@@ -115,6 +115,18 @@ connection and enable Lacuna's tools for the conversation.
 
 </details>
 
+### Gemini web
+
+In [Connected Apps](https://gemini.google.com/apps), under **Custom apps**, add this MCP server URL and follow the prompts.
+
+```text
+https://lacuna.tiptreesystems.com/api/mcp?ref=gh_gemini
+```
+
+[Google’s requirements](https://support.google.com/gemini/answer/17209137?hl=en) currently include being 18 or older and in the US, using a personal account in English, and having History enabled. In a new chat, type `@` and select Lacuna.
+
+> Find the FlashAttention-2 paper in Lacuna. How did the forward pass change the way work is divided between warps? Link directly to the diagram that shows the difference.
+
 ### Hosted MCP server (Claude connector)
 
 Use Lacuna's hosted MCP server with any client that supports Streamable HTTP. No local installation is required.
