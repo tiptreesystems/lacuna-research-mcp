@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.tiptreesystems/lacuna-research-mcp",
   "title": "Lacuna Research MCP",
-  "description": "Search 2.3M ML and AI papers, benchmarks, code, datasets, authors and research directions.",
-  "version": "0.6.37",
+  "description": "Search 2.3M ML papers, benchmarks, code & datasets with interactive paper, benchmark & repo cards.",
+  "version": "0.6.40",
   "websiteUrl": "https://lacuna.tiptreesystems.com",
   "repository": {
     "url": "https://github.com/tiptreesystems/lacuna-research-mcp",
@@ -14,7 +14,7 @@
     {
       "registryType": "pypi",
       "identifier": "lacuna-research-mcp",
-      "version": "0.6.37",
+      "version": "0.6.40",
       "transport": {
         "type": "stdio"
       }

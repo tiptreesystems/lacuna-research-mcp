@@ -35,7 +35,7 @@ uvx lacuna-research-mcp search "test-time training" --type paper --limit 5
 
 ### Interactive cards in MCP Apps
 
-Hosts that support [MCP Apps](https://modelcontextprotocol.io/) (such as Claude) render interactive Lacuna cards inline for papers, benchmark leaderboards, authors, directions, venues, and resources, with figures, filtered scores, and direct links back to Lacuna:
+Hosts that support [MCP Apps](https://modelcontextprotocol.io/) (such as Claude, ChatGPT, Cursor, and VS Code) render interactive Lacuna cards inline for papers, benchmark leaderboards, authors, directions, venues, and resources, with figures, filtered scores, and direct links back to Lacuna:
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/tiptreesystems/lacuna-research-mcp/main/assets/card-preview.svg" alt="Lacuna MCP Apps interactive paper and benchmark leaderboard cards" width="100%" />
@@ -62,6 +62,15 @@ the connection. [Run the examples](https://github.com/tiptreesystems/lacuna-rese
 [Install](#install) · [CLI](#command-line-interface-cli) · [Research skills](#research-skills) · [First use](#first-use) · [Tools](#what-it-exposes) · [API reference](#wrapped-apis) · [Configuration](#environment-variables)
 
 ## Install
+
+### Quick connect (hosted Streamable HTTP — no install or account required)
+
+Connect directly to `https://lacuna.tiptreesystems.com/api/mcp` with one click:
+
+- **Cursor:** [![Install in Cursor](https://img.shields.io/badge/Install_in-Cursor-111827)](https://cursor.com/en/install-mcp?name=lacuna-research&config=eyJ1cmwiOiJodHRwczovL2xhY3VuYS50aXB0cmVlc3lzdGVtcy5jb20vYXBpL21jcCJ9) — 1-click remote install with inline paper, benchmark, and codebase cards in Agent chat.
+- **VS Code (GitHub Copilot):** [![Install in VS Code](https://img.shields.io/badge/Install_in-VS_Code-007ACC)](https://vscode.dev/redirect/mcp/install?name=lacuna-research&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Flacuna.tiptreesystems.com%2Fapi%2Fmcp%22%7D) — 1-click remote install for Copilot Agent mode.
+- **Claude:** [Connect from the Claude directory](https://claude.ai/directory/lacuna-research) (or add `https://lacuna.tiptreesystems.com/api/mcp` under **Customize → Connectors → Add custom connector**).
+- **ChatGPT:** [Add the Lacuna Research plugin](https://chatgpt.com/plugins/plugin_asdk_app_6aea436503648191bc0e28ec0aa2a046), then type `@Lacuna Research` in any chat.
 
 ### Agent plugin for Cursor
 
