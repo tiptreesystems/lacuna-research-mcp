@@ -15,15 +15,15 @@
 
 # Lacuna Research MCP
 
-[Lacuna](https://lacuna.tiptreesystems.com), built by [Tiptree Systems](https://tiptreesystems.com), is a research map of machine learning: a heterogeneous knowledge graph linking 2.3M ML and AI papers (arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, ACL), benchmark leaderboards, GitHub code, Hugging Face datasets and models, research directions, authors, venues, institutions, and generated research proposals, with a source trail back to the primary paper and page.
+[Lacuna](https://lacuna.science), built by [Tiptree Systems](https://tiptreesystems.com), is a research map of machine learning: a heterogeneous knowledge graph linking 2.3M ML and AI papers (arXiv, OpenReview, NeurIPS, ICML, ICLR, CVPR, ACL), benchmark leaderboards, GitHub code, Hugging Face datasets and models, research directions, authors, venues, institutions, and generated research proposals, with a source trail back to the primary paper and page.
 
 Lacuna Research MCP gives coding agents and terminal users:
 
-- **Benchmark leaderboards and SOTA tables.** Query ML benchmarks (`gsm8k`, `aime-2025`, `IN-1K`, `MS-COCO`) with parameter-scale and regime filters, reproducibility metadata, and verbatim source quotes from each paper.
+- **[Benchmark leaderboards](https://lacuna.science/benchmarks) and SOTA tables.** Query ML benchmarks (`gsm8k`, `aime-2025`, `IN-1K`, `MS-COCO`) with parameter-scale and regime filters, reproducibility metadata, and verbatim source quotes from each paper.
 - **Code, models, and datasets linked to papers.** Trace GitHub repositories, Hugging Face datasets and models, and Zenodo records to the papers that introduced or evaluated them (`official_code_for`, `dataset_for`), and read licensed READMEs and source files.
 - **2.3M ML and AI papers with licensed text and query excerpts.** Read Tiptree summaries, figures, concepts, full text on verified CC-licensed works (`CC BY`, `CC BY-SA`, `CC0`), and BM25-ranked query excerpts (`<=8,000` chars) with canonical arXiv, OpenReview, and DOI links on all others.
 - **Research directions and generated proposals.** Traverse 28,000+ concept-clustered directions and 25,000+ generated research proposals from [The Alien Space of Science](https://arxiv.org/abs/2603.01092).
-- **Authors, labs, venues, and conference schedules.** Inspect researcher output, institution rosters, and conference programs (for example NeurIPS, ICML, ICLR, CVPR, ACL).
+- **Authors, labs, venues, and conference schedules.** Inspect researcher output, institution rosters, and conference programs (for example [NeurIPS 2026](https://lacuna.science/venue/neurips/2026), [WACV 2027](https://lacuna.science/venue/wacv/2027), ICML, ICLR, CVPR, ACL).
 
 Try it in five seconds from any terminal with no API key or MCP setup:
 
@@ -65,7 +65,7 @@ the connection. [Run the examples](https://github.com/tiptreesystems/lacuna-rese
 
 ### Quick connect (hosted Streamable HTTP — no install or account required)
 
-Connect directly to `https://lacuna.tiptreesystems.com/api/mcp` with one click:
+Connect directly to `https://lacuna.tiptreesystems.com/api/mcp` with one click (or see [setup guides on lacuna.science/mcp](https://lacuna.science/mcp)):
 
 - **Cursor:** [![Install in Cursor](https://img.shields.io/badge/Install_in-Cursor-111827)](https://cursor.com/en/install-mcp?name=lacuna-research&config=eyJ1cmwiOiJodHRwczovL2xhY3VuYS50aXB0cmVlc3lzdGVtcy5jb20vYXBpL21jcCJ9) — 1-click remote install with inline paper, benchmark, and codebase cards in Agent chat.
 - **VS Code (GitHub Copilot):** [![Install in VS Code](https://img.shields.io/badge/Install_in-VS_Code-007ACC)](https://vscode.dev/redirect/mcp/install?name=lacuna-research&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Flacuna.tiptreesystems.com%2Fapi%2Fmcp%22%7D) — 1-click remote install for Copilot Agent mode.
